@@ -76,7 +76,7 @@ func (s *Shell) breakpointCell(gtx layout.Context, btn *widget.Clickable, mark a
 			}
 		}
 		semantic.LabelOp(name).Add(gtx.Ops)
-		paintBreakpoint(gtx, layout.FPt(dims.Size).Div(2), mark, false, s.th.Palette.BreakpointDot)
+		paintBreakpoint(gtx, layout.FPt(dims.Size).Div(2), mark, false, s.th.Palette)
 		return dims
 	})
 }
@@ -125,8 +125,8 @@ func (s *Shell) liveKeys(gtx layout.Context, snap app.StateSnapshot) {
 	sel, ok := s.liveSelected(snap)
 	for {
 		ev, more := gtx.Event(
-			key.Filter{Focus: s.disasmTag(), Name: key.NameUpArrow},
-			key.Filter{Focus: s.disasmTag(), Name: key.NameDownArrow},
+			key.Filter{Focus: &s.mainFocus, Name: key.NameUpArrow},
+			key.Filter{Focus: &s.mainFocus, Name: key.NameDownArrow},
 		)
 		if !more {
 			return
@@ -260,8 +260,8 @@ func (s *Shell) layoutDisasm(gtx layout.Context, snap app.StateSnapshot) layout.
 				}
 				marker, weight := " ", font.Normal
 				if selected && i == sel {
-					// As in the static listing: only Text is contrast-checked here.
-					bg, addrColor, sideColor = p.ActiveLineBg, p.Text, p.Text
+					// As in the static listing: LineNum and TextMuted are not contrast-checked here.
+					bg, addrColor, sideColor = config.ThinTint(p.ActiveLineBg, p.PanelBg), p.Text, p.Text
 					marker, weight = "›", font.Bold
 				}
 				if isRIP {
@@ -306,9 +306,11 @@ func (s *Shell) layoutDisasm(gtx layout.Context, snap app.StateSnapshot) layout.
 									// not wrapped: a library's long addresses leave it little room.
 									layout.Flexed(0.65, func(gtx layout.Context) layout.Dimensions {
 										l := s.th.Label(config.SectionEditor, weight, dl.Text)
-										l.Color = p.Text
 										l.MaxLines = 1
-										return l.Layout(gtx)
+										if !insnColored(nil, isRIP) {
+											return l.Layout(gtx)
+										}
+										return layoutTokens(gtx, &s.th.Palette, l, s.insnTokens(dl.Text))
 									}),
 									// Opcodes (subtle)
 									layout.Flexed(0.35, func(gtx layout.Context) layout.Dimensions {

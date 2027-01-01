@@ -40,14 +40,16 @@ const (
 // show the tab that is loaded.
 func (s *Shell) newTabEditor() tabEditor {
 	ed := gvwidget.NewEditor(s.th.Material)
+	numbers := newLineNumberGutter(s.bpGutter)
+	numbers.lines = ed.Lines
 	ed.WithOptions(
-		gvcode.WithGutter(newLineNumberGutter(s.bpGutter)),
+		gvcode.WithGutter(numbers),
 		gvcode.WithGutter(s.bpGutter),
 		gvcode.WithGutter(s.diagGutter),
 		gvcode.WithGutter(s.covGutter),
 		gvcode.WithGutter(s.lstGutter),
 		gvcode.WithGutter(s.folds.gutter),
-		gvcode.WithGutterGap(unit.Dp(8)),
+		gvcode.WithGutterGap(unit.Dp(6)),
 		gvcode.WithOccurrenceHighlights(false), // markOccurrences outlines them
 	)
 	s.bindPaste(ed)

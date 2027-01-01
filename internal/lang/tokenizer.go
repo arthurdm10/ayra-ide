@@ -148,6 +148,7 @@ var directives = map[string]struct{}{
 	"bits": {}, "use64": {}, "equ": {}, "db": {}, "dw": {}, "dd": {}, "dq": {},
 	"resb": {}, "resw": {}, "resd": {}, "resq": {}, "times": {},
 	"byte": {}, "word": {}, "dword": {}, "qword": {}, "ptr": {}, "noprefix": {},
+	"fword": {}, "tbyte": {}, "oword": {}, "xmmword": {}, "ymmword": {}, "zmmword": {},
 }
 
 // instructionPrefixes are the words after which an instruction still follows.

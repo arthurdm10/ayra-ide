@@ -5,6 +5,7 @@ import (
 	"image/color"
 
 	"github.com/arthurdm10/ayra-ide/internal/app"
+	"github.com/arthurdm10/ayra-ide/internal/config"
 
 	"gioui.org/f32"
 	"gioui.org/layout"
@@ -13,10 +14,21 @@ import (
 	"gioui.org/unit"
 )
 
-// paintBreakpoint draws mark centered on at. All marks have one color: the shape
-// tells them apart, a dot, a dot with a bar cut out of it, a diamond, and a ring
-// for NoBreakpoint, where one can go. BreakpointElsewhere has no sign. small leaves room for a mark beside it.
-func paintBreakpoint(gtx layout.Context, at f32.Point, mark app.BreakpointMark, small bool, col color.NRGBA) {
+// breakpointColor returns the color mark is drawn in. A disabled breakpoint is
+// muted, as it does nothing.
+func breakpointColor(p config.Palette, mark app.BreakpointMark) color.NRGBA {
+	if mark == app.DisabledBreakpoint {
+		return p.TextMuted
+	}
+	return p.BreakpointDot
+}
+
+// paintBreakpoint draws mark centered on at. Color never stands alone: the shape
+// tells them apart, a dot, a dot with a bar cut out of it, a diamond, a ring with
+// its lower half filled for BreakpointBelow and with a slash for BreakpointNever,
+// and a ring for NoBreakpoint, where one can go. BreakpointElsewhere has no sign. small leaves room for a mark beside it.
+func paintBreakpoint(gtx layout.Context, at f32.Point, mark app.BreakpointMark, small bool, p config.Palette) {
+	col := breakpointColor(p, mark)
 	dotR, diamondR := unit.Dp(4.5), unit.Dp(5)
 	if small {
 		dotR, diamondR = 4, 4
@@ -26,10 +38,30 @@ func paintBreakpoint(gtx layout.Context, at f32.Point, mark app.BreakpointMark, 
 		return clip.Ellipse(image.Rect(int(at.X-r), int(at.Y-r), int(at.X+r), int(at.Y+r)))
 	}
 
+	stroke := float32(max(gtx.Dp(1.5), 1))
+	ring := func() {
+		paint.FillShape(gtx.Ops, col, clip.Stroke{Path: circle(r - stroke/2).Path(gtx.Ops), Width: stroke}.Op())
+	}
+
 	switch mark {
 	case app.NoBreakpoint:
-		stroke := float32(max(gtx.Dp(1.5), 1))
-		paint.FillShape(gtx.Ops, col, clip.Stroke{Path: circle(r - stroke/2).Path(gtx.Ops), Width: stroke}.Op())
+		ring()
+	case app.BreakpointBelow:
+		ring()
+		dot := circle(r)
+		half := image.Rectangle(dot)
+		half.Min.Y = (half.Min.Y + half.Max.Y) / 2
+		area := clip.Rect(half).Push(gtx.Ops)
+		paint.FillShape(gtx.Ops, col, dot.Op(gtx.Ops))
+		area.Pop()
+	case app.BreakpointNever:
+		ring()
+		a := r * 0.6
+		var path clip.Path
+		path.Begin(gtx.Ops)
+		path.MoveTo(f32.Pt(at.X-a, at.Y+a))
+		path.LineTo(f32.Pt(at.X+a, at.Y-a))
+		paint.FillShape(gtx.Ops, col, clip.Stroke{Path: path.End(), Width: stroke}.Op())
 	case app.PlainBreakpoint:
 		paint.FillShape(gtx.Ops, col, circle(r).Op(gtx.Ops))
 	case app.BreakpointWithOptions:

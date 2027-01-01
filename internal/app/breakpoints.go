@@ -33,6 +33,10 @@ const (
 	// BreakpointElsewhere is a row of a listing whose source line has a breakpoint
 	// at another of its instructions: toggling this row removes that one.
 	BreakpointElsewhere
+	// BreakpointBelow is on a line without code, so the program stops at the next
+	// line that has some, and BreakpointNever has no such line.
+	BreakpointBelow
+	BreakpointNever
 )
 
 // Mark returns how a breakpoint with options o is drawn; never NoBreakpoint.
@@ -412,7 +416,7 @@ func (c *Controller) ToggleDisasmBreakpoint(line debug.DisasmLine) {
 
 // disasmBreakpointsLocked reconciles the last stop snapshot's resolved
 // breakpoint addresses with live source and address breakpoint toggles so the
-// Disasm panel updates immediately while paused. A disabled breakpoint, which
+// Disassembly panel updates immediately while paused. A disabled breakpoint, which
 // the debugger does not know, is at the first address of its line. shown is the
 // listing on display when it is not the live one, but that of an earlier stop.
 func (c *Controller) disasmBreakpointsLocked(shown []debug.DisasmLine) map[uint64]BreakpointMark {

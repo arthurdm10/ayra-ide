@@ -60,7 +60,7 @@ func TestBinaryViewsRender(t *testing.T) {
 			ctrl, shell := newStaticTestShell(t, cfg)
 			ctrl.OpenBinary(exe)
 			waitAnalysis(t, ctrl)
-			shell.activeInspectorTab = inspectorTabDisasm
+			shell.showDisasm()
 
 			var router input.Router
 			var ops op.Ops
@@ -165,7 +165,7 @@ func TestReferencesAndSearchViews(t *testing.T) {
 	}
 	shell.dispatch(newTestLayoutContext(&ops, &router, 500, 600), app.CmdBinarySearch, ctrl.Snapshot())
 	require.Equal(t, viewSearch, shell.binaryView)
-	require.Equal(t, inspectorTabDisasm, shell.activeInspectorTab)
+	require.True(t, shell.disasmFront)
 	shell.binaryFilter.SetText("RET")
 	frame()
 	deadline := time.Now().Add(10 * time.Second)
@@ -406,4 +406,66 @@ func TestSymbolFilterInBackground(t *testing.T) {
 	require.NotNil(t, shell.rowFilter.next)
 	shell.Close()
 	require.Nil(t, shell.rowFilter.next)
+}
+
+func TestBinaryContextDockAdaptiveLifecycle(t *testing.T) {
+	ts := mainDisasm(t)
+	s := ts.shell
+	ts.settle()
+
+	// Idle static binary in main panel activates Binary Context by default.
+	require.True(t, s.binaryContextActive(ts.ctrl.Snapshot()))
+	l := labels(&ts.router)
+	assert.Contains(t, l, "BINARY CONTEXT")
+	assert.Contains(t, l, "CPU Inspector")
+	assert.Contains(t, l, "Overview")
+	assert.Contains(t, l, "Symbols")
+	assert.Contains(t, l, "XREFs")
+
+	// Clicking Symbols and selecting "f" navigates the main listing.
+	s.binaryDock.btnSymbols.Click()
+	ts.settle()
+	require.Equal(t, binaryDockSymbols, s.binaryDock.tab)
+	info := ts.ctrl.Snapshot().Analysis.Info
+	fIdx := slices.IndexFunc(info.Symbols, func(sym toolchain.ELFSymbol) bool { return sym.Name == "f" })
+	require.GreaterOrEqual(t, fIdx, 0, "symbol f not found")
+	pos := slices.Index(s.binaryDock.rowFilter.shown.items, fIdx)
+	require.GreaterOrEqual(t, pos, 0, "symbol f not in filtered items")
+	s.dockRowFor(pos).click.Click()
+	ts.settle()
+	a := ts.ctrl.Snapshot().Analysis
+	require.GreaterOrEqual(t, a.Selected, 0)
+	assert.Equal(t, info.Symbols[fIdx].Addr, a.Listing.Insns[a.Selected].Addr)
+
+	// XREFs shows callers to f; clicking jumps to the call site.
+	s.binaryDock.btnXrefs.Click()
+	ts.settle()
+	require.NotEmpty(t, s.binaryDock.shownRows, "no XREFs shown for f")
+	target := s.dockRowFor(0).item
+	s.dockRowFor(0).click.Click()
+	ts.settle()
+	assert.Equal(t, target, ts.ctrl.Snapshot().Analysis.Selected)
+
+	// Toggle to CPU Inspector and back.
+	s.binaryDock.btnToggleMode.Click()
+	ts.settle()
+	assert.False(t, s.binaryContextActive(ts.ctrl.Snapshot()))
+	assert.Contains(t, labels(&ts.router), "Binary Context")
+	s.binaryDock.btnToggleMode.Click()
+	ts.settle()
+	assert.True(t, s.binaryContextActive(ts.ctrl.Snapshot()))
+
+	// Explicit CPU panel command restores CPU Inspector.
+	ts.command(app.CmdFocusStack)
+	assert.True(t, s.binaryDock.showCPU)
+	assert.Equal(t, inspectorTabStack, s.activeInspectorTab)
+
+	// Reset toggle, then starting a debug session automatically shows CPU Inspector.
+	s.binaryDock.showCPU = false
+	ts.settle()
+	require.True(t, s.binaryContextActive(ts.ctrl.Snapshot()))
+	startStoppedWithRichSnap(t, ts, liveSnap(0x401005))
+	ts.settle()
+	assert.False(t, s.binaryContextActive(ts.ctrl.Snapshot()))
+	assert.Contains(t, labels(&ts.router), "REGISTERS")
 }

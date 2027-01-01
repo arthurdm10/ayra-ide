@@ -50,11 +50,13 @@ func TestPanelFocusKeys(t *testing.T) {
 	assert.True(t, ts.focused(&s.subFocus), "Ctrl+Alt+M: subFocus")
 	assert.Equal(t, inspectorTabMemory, s.activeInspectorTab, "Ctrl+Alt+M")
 	ts.press("D", key.ModCtrl|key.ModAlt)
-	assert.Equal(t, inspectorTabDisasm, s.activeInspectorTab, "Ctrl+Alt+D tab = %d, want Disassembly", s.activeInspectorTab)
+	assert.True(t, ts.focused(&s.mainFocus), "Ctrl+Alt+D did not focus the disassembly")
 	ts.press("K", key.ModCtrl|key.ModAlt)
 	assert.Equal(t, inspectorTabStack, s.activeInspectorTab, "Ctrl+Alt+K tab = %d, want Stack", s.activeInspectorTab)
 	ts.press("G", key.ModCtrl|key.ModAlt)
 	assert.True(t, ts.focused(&s.regFocus), "Ctrl+Alt+G did not focus Registers")
+	ts.press("W", key.ModCtrl)
+	ts.focus(&s.regFocus)
 	ts.press(key.NameEscape, 0)
 	assert.True(t, ts.focused(s.editor), "Escape from a panel did not return focus to the editor")
 }
@@ -157,8 +159,8 @@ func TestPointerPressFocusesPanel(t *testing.T) {
 	ts := newTestShell(t, nil)
 	ts.focus(ts.shell.editor)
 
-	// Registers sits in the upper right of the default layout.
-	pos := f32.Pt(float32(ts.w)-60, 150)
+	// Registers sits in the upper right of the default layout below RFLAGS and its idle card.
+	pos := f32.Pt(float32(ts.w)-60, 240)
 	ts.router.Queue(
 		pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: pos},
 		pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: pos},

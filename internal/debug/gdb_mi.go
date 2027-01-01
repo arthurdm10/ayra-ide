@@ -2369,8 +2369,9 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 
 	simdRegs, curSIMD := s.readSIMDRegisters(ctx)
 	for i := range simdRegs {
-		if prevBytes, ok := baseSIMD[simdRegs[i].Name]; ok && baseHasPrev {
-			simdRegs[i].Changed = !bytes.Equal(prevBytes, simdRegs[i].Bytes)
+		if prevBytes, ok := baseSIMD[simdRegs[i].Name]; ok && baseHasPrev && !bytes.Equal(prevBytes, simdRegs[i].Bytes) {
+			simdRegs[i].Changed = true
+			simdRegs[i].PrevBytes = bytes.Clone(prevBytes)
 		}
 	}
 	snap.SIMD = simdRegs

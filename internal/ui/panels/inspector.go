@@ -15,9 +15,11 @@ import (
 	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
+	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
+	"gioui.org/text"
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
@@ -28,13 +30,76 @@ type inspectorTab uint8
 const (
 	inspectorTabStack inspectorTab = iota
 	inspectorTabMemory
-	inspectorTabDisasm
 	inspectorTabSIMD
 	inspectorTabWatch
-	inspectorTabVMMap
-	inspectorTabHistory
 	inspectorTabTrace
+	inspectorTabHistory
+	inspectorTabVMMap
 )
+
+func isOverflowInspectorTab(t inspectorTab) bool {
+	return t == inspectorTabTrace || t == inspectorTabHistory || t == inspectorTabVMMap
+}
+
+type inspectorTabLabels struct {
+	valid        bool
+	watchCount   int
+	traceCount   int
+	histCount    int
+	vmmapCount   int
+	active       inspectorTab
+	watchLabel   string
+	moreLabel    string
+	traceLabel   string
+	historyLabel string
+	vmmapLabel   string
+}
+
+func (c *inspectorTabLabels) sync(snap app.StateSnapshot, active inspectorTab) {
+	wc := len(snap.Values) + len(snap.Watchpoints)
+	tc := len(snap.Trace.Rows)
+	hc := len(snap.History)
+	vc := len(snap.Debug.VMMap)
+	if c.valid && c.watchCount == wc && c.traceCount == tc && c.histCount == hc && c.vmmapCount == vc && c.active == active {
+		return
+	}
+	c.valid = true
+	c.watchCount, c.traceCount, c.histCount, c.vmmapCount, c.active = wc, tc, hc, vc, active
+	if wc > 0 {
+		c.watchLabel = fmt.Sprintf("Watch (%d)", wc)
+	} else {
+		c.watchLabel = "Watch"
+	}
+	if tc > 0 {
+		c.traceLabel = fmt.Sprintf("Trace (%d)", tc)
+	} else {
+		c.traceLabel = "Trace"
+	}
+	if hc > 0 {
+		c.historyLabel = fmt.Sprintf("History (%d)", hc)
+	} else {
+		c.historyLabel = "History"
+	}
+	if vc > 0 {
+		c.vmmapLabel = fmt.Sprintf("VMMap (%d)", vc)
+	} else {
+		c.vmmapLabel = "VMMap"
+	}
+	switch active {
+	case inspectorTabTrace:
+		c.moreLabel = c.traceLabel
+	case inspectorTabHistory:
+		c.moreLabel = c.historyLabel
+	case inspectorTabVMMap:
+		c.moreLabel = c.vmmapLabel
+	default:
+		if act := tc + hc; act > 0 {
+			c.moreLabel = fmt.Sprintf("More (%d)", act)
+		} else {
+			c.moreLabel = "More"
+		}
+	}
+}
 
 var (
 	placeholderFlagEntries = []debug.FlagEntry{
@@ -51,9 +116,14 @@ var (
 )
 
 func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
+	if s.binaryContextActive(snap) {
+		return s.layoutBinaryContextDock(gtx, snap)
+	}
 	p := s.th.Palette
 	dbg := snap.Debug
 	s.regSplit.values.update(&dbg)
+	// The hint is for a tall column only: it must not cost registers.
+	s.idleFlagsHint = snap.DebugState == app.DebugIdle && gtx.Constraints.Max.Y >= gtx.Dp(700)
 
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
@@ -95,14 +165,19 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 					return dims
 				}),
 
-				// Resizable Registers (top) / Stack|Memory|Disasm|SIMD|Watch tabs (bottom)
+				// Resizable Registers (top) / Stack|Memory|SIMD|Watch tabs (bottom)
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					s.fitInspectorSplit(gtx, snap, roomy)
 					ratio := s.inspectorSplit.Ratio
 					defer func() {
 						st := &s.regSplit
 						// A ratio that Layout changes is one the user dragged.
-						st.dragged = st.dragged || s.inspectorSplit.Ratio != ratio
+						if s.inspectorSplit.Ratio != ratio {
+							st.dragged = true
+							if s.learnLayout.active {
+								s.learnLayout.inspDragged = true
+							}
+						}
 						// A click moves the focus after the divider was placed.
 						if !roomy && !st.dragged && !st.held && s.lowerHasFocus(gtx) != st.lower {
 							gtx.Execute(op.InvalidateCmd{})
@@ -131,8 +206,6 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 							switch s.activeInspectorTab {
 							case inspectorTabMemory:
 								list = &s.memList
-							case inspectorTabDisasm:
-								list = s.disasmScrollList(snap)
 							case inspectorTabSIMD:
 								list = &s.simdList
 							case inspectorTabWatch:
@@ -147,14 +220,16 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 							return s.panelFrame(gtx, panelInspector, list, func(gtx layout.Context) layout.Dimensions {
 								// The callout strip is already off Max.Y.
 								strip := s.calloutHeight(gtx, panelInspector)
-								return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+								var tabBarH int
+								dims := layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										dims := s.layoutInspectorTabBar(gtx, snap)
-										if h := strip + dims.Size.Y + gtx.Dp(1); h != s.regSplit.tabsH {
+										d := s.layoutInspectorTabBar(gtx, snap)
+										tabBarH = d.Size.Y
+										if h := strip + d.Size.Y + gtx.Dp(1); h != s.regSplit.tabsH {
 											s.regSplit.tabsH = h
 											gtx.Execute(op.InvalidateCmd{})
 										}
-										return dims
+										return d
 									}),
 									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 										return components.HDivider(gtx, p.Border)
@@ -163,8 +238,6 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 										switch s.activeInspectorTab {
 										case inspectorTabMemory:
 											return s.layoutMemory(gtx, snap)
-										case inspectorTabDisasm:
-											return s.layoutDisasm(gtx, snap)
 										case inspectorTabSIMD:
 											return s.layoutSIMD(gtx, snap)
 										case inspectorTabWatch:
@@ -180,6 +253,12 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 										}
 									}),
 								)
+								if s.inspectorMoreMenu.IsOpen() {
+									menuW := gtx.Sp(s.th.Section(config.SectionStack).Size * 14)
+									s.inspectorMoreMenu.MoveTo(image.Pt(max(0, dims.Size.X-menuW), tabBarH))
+									s.inspectorMoreMenu.Layout(gtx, s.th, config.SectionStack)
+								}
+								return dims
 							})
 						},
 					)
@@ -281,6 +360,7 @@ func (s *Shell) fitInspectorSplit(gtx layout.Context, snap app.StateSnapshot, ro
 func (s *Shell) lowerHasFocus(gtx layout.Context) bool {
 	for _, tag := range [...]event.Tag{
 		&s.regFocus, &s.regEditInput, &s.btnRegCopy, &s.regCols.top.tag, &s.btnHistBannerLive,
+		&s.btnToggleMinorFlags,
 		&s.regCols.btns[0], &s.regCols.btns[1], &s.regCols.btns[2],
 	} {
 		if gtx.Focused(tag) {
@@ -292,13 +372,12 @@ func (s *Shell) lowerHasFocus(gtx layout.Context) bool {
 	}
 
 	for _, tag := range [...]event.Tag{
-		&s.subFocus, &s.btnTabStack, &s.btnTabMemory, &s.btnTabDisasm, &s.btnTabSIMD,
-		&s.btnTabWatch, &s.btnTabVMMap, &s.btnTabHistory, &s.btnTabTrace,
-		&s.btnTabsLeft, &s.btnTabsRight, &s.btnDisasmPlace, &s.btnSubCopy,
+		&s.subFocus, &s.btnTabStack, &s.btnTabMemory, &s.btnTabSIMD, &s.btnTabWatch, &s.btnTabMore,
+		&s.btnTabsLeft, &s.btnTabsRight, &s.btnSubCopy,
 		&s.memInput, &s.memWriteAddr, &s.memWriteHex, &s.btnMemWrite,
 		&s.btnMemRSP, &s.btnMemRBP, &s.btnMemRIP, &s.btnMemRSI, &s.btnMemRDI,
 		&s.btnMemG1, &s.btnMemG2, &s.btnMemG4, &s.btnMemG8, &s.btnMemASCII,
-		&s.btnSIMDFmt, &s.simdEditInput,
+		&s.btnSIMDFmt, &s.btnSIMDLanesPrev, &s.btnSIMDLanesNext, &s.simdEditInput,
 		&s.watchExprInput, &s.btnWatchAdd, &s.btnWatchW1, &s.btnWatchW2, &s.btnWatchW4, &s.btnWatchW8,
 		&s.btnWatchKW, &s.btnWatchKR, &s.btnWatchKA,
 		&s.btnHistPrev, &s.btnHistNext, &s.btnHistLive,
@@ -308,7 +387,7 @@ func (s *Shell) lowerHasFocus(gtx layout.Context) bool {
 			return true
 		}
 	}
-	if s.values.focused(gtx) || anyFocused(gtx, s.stack.clicks) || anyFocused(gtx, s.stack.guards) || anyFocused(gtx, s.watchRemoveBtns) || anyFocused(gtx, s.historyRows) {
+	if s.inspectorMoreMenu.Focused(gtx) || s.values.focused(gtx) || anyFocused(gtx, s.stack.clicks) || anyFocused(gtx, s.stack.guards) || anyFocused(gtx, s.watchRemoveBtns) || anyFocused(gtx, s.historyRows) {
 		return true
 	}
 	for _, lanes := range s.simdLaneBtns {
@@ -316,30 +395,7 @@ func (s *Shell) lowerHasFocus(gtx layout.Context) bool {
 			return true
 		}
 	}
-	// The disassembly's widgets are here unless it stands in the main panel.
-	if !s.disasmMain && s.disasmHasFocus(gtx) {
-		return true
-	}
 	return s.regSplit.lower
-}
-
-func (s *Shell) disasmHasFocus(gtx layout.Context) bool {
-	for _, tag := range [...]event.Tag{
-		&s.btnDisasmSyntax, &s.btnOpenBinary, &s.btnDebugBinary, &s.btnContinueList, &s.btnEarlierList,
-		&s.btnBinaryBack, &s.btnBinaryFwd, &s.btnCloseBinary, &s.binaryFilter, &s.binaryArgs, &s.gotoInput,
-	} {
-		if gtx.Focused(tag) {
-			return true
-		}
-	}
-	for i := range s.staticRows {
-		r := &s.staticRows[i]
-		if gtx.Focused(&r.click) || gtx.Focused(&r.follow) || gtx.Focused(&r.bp) || gtx.Focused(&r.run) || gtx.Focused(&r.setPC) {
-			return true
-		}
-	}
-	return anyFocused(gtx, s.viewTabs[:]) || anyFocused(gtx, s.disasmRows) || anyFocused(gtx, s.disasmBPRows) ||
-		anyFocused(gtx, s.disasmAddrRows) || anyFocused(gtx, s.disasmRunRows) || anyFocused(gtx, s.disasmSetPCRows)
 }
 
 func anyFocused(gtx layout.Context, btns []widget.Clickable) bool {
@@ -409,7 +465,7 @@ func (s *Shell) oneColumnTable(gtx layout.Context, tbl registerTable) registerTa
 		tbl.valueW += 2*gtx.Dp(regRowPad) - gtx.Dp(regRowPadLeft) - gtx.Dp(regRowPadRight) +
 			gtx.Dp(regMarkW) - gtx.Dp(regMarkWCompact)
 		tbl.compact = true
-		tbl.cols = regColumnFit{}
+		tbl.cols = regColumnFit{hexW: tbl.cols.hexW}
 		tbl.cols.w[col] = max(tbl.valueW, 0)
 	}
 	return tbl
@@ -489,24 +545,32 @@ type bannerScroll struct {
 const (
 	// bannersRoomLines is what the split needs for the banners to stand above
 	// it: enough in each half for some registers and memory rows.
-	bannersRoomLines = 16
+	bannersRoomLines = 18
 	// flagsRoomLines is the least the split can take with the flags above it.
-	flagsRoomLines = 8
+	flagsRoomLines = 12
+	// pinnedRoomRows is the least height of the registers, in their tallest
+	// rows, that keeps RIP below them.
+	pinnedRoomRows = 5
 )
 
 // layoutFlagsSection draws the RFLAGS header and strip.
 func (s *Shell) layoutFlagsSection(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
 	p := s.th.Palette
+	canEdit := snap.DebugState == app.DebugStopped && snap.HistoryCursor < 0
+	sub := "CPU Flags"
+	if canEdit {
+		sub = "Click to toggle"
+	}
 	divider := layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 		return components.HDivider(gtx, p.Border)
 	})
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.PanelHeader(gtx, s.th, config.SectionRegisters, "RFLAGS", "Decoded CPU Flags")
+			return components.PanelHeader(gtx, s.th, config.SectionRegisters, "RFLAGS", sub)
 		}),
 		divider,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return s.layoutFlagsStrip(gtx, snap.Debug.Flags, snap.DebugState == app.DebugStopped && snap.HistoryCursor < 0)
+			return s.layoutFlagsStrip(gtx, snap.Debug.Flags, canEdit)
 		}),
 		divider,
 	)
@@ -605,12 +669,24 @@ func (s *Shell) layoutBanners(gtx layout.Context, snap app.StateSnapshot) layout
 		// Why-flag-changed banner (shown when the last forward instruction changed flags)
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if len(dbg.FlagReasons) == 0 {
+				if s.idleFlagsHint {
+					return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return components.Card(gtx, s.th, p.Bg, p.Border, func(gtx layout.Context) layout.Dimensions {
+							gtx = fullWidth(gtx)
+							return layout.Inset{Top: unit.Dp(5), Bottom: unit.Dp(5), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								l := s.th.Label(config.SectionRegisters, font.Normal, "Flags update on arithmetic & comparisons. Start Debug to inspect.")
+								l.Color = p.TextMuted
+								return l.Layout(gtx)
+							})
+						})
+					})
+				}
 				return layout.Dimensions{}
 			}
 			return s.layoutFlagReasonsBanner(gtx, dbg.FlagReasons)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if len(dbg.FlagReasons) == 0 {
+			if len(dbg.FlagReasons) == 0 && !s.idleFlagsHint {
 				return layout.Dimensions{}
 			}
 			return components.HDivider(gtx, p.Border)
@@ -702,35 +778,96 @@ func (s *Shell) layoutFlagsStrip(gtx layout.Context, flags []debug.FlagEntry, ca
 	if len(flags) == 0 {
 		flags = placeholderFlagEntries
 	}
-
-	return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6), Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		children := make([]layout.Widget, 0, len(flags))
-		for i, f := range flags {
-			bit := 0
-			if f.Set {
-				bit = 1
-			}
-			label := fmt.Sprintf("%s=%d", f.Name, bit)
-			if f.Changed {
-				label = "*" + label
-			}
-			children = append(children, func(gtx layout.Context) layout.Dimensions {
-				bg, fg := p.FlagOffBg, p.FlagOffFg
-				if f.Set {
-					bg, fg = p.FlagOnBg, p.FlagOnFg
-				}
-				if f.Changed {
-					fg = p.RegChanged
-				}
-				if canEdit && i < len(s.flagBtns) {
-					return s.flagBtns[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return components.Pill(gtx, s.th, config.SectionRegisters, label, bg, fg)
-					})
-				}
-				return components.Pill(gtx, s.th, config.SectionRegisters, label, bg, fg)
-			})
+	tile := func(i int, f debug.FlagEntry, axis layout.Axis, pad unit.Dp) layout.Widget {
+		bit := "0"
+		if f.Set {
+			bit = "1"
 		}
-		return components.Flow(gtx, 3, children...)
+		// One string for both: this runs for every flag in a frame.
+		semLabel := "*" + f.Name + "=" + bit
+		if !f.Changed {
+			semLabel = semLabel[1:]
+		}
+		name := semLabel[:len(semLabel)-len("=0")]
+		return func(gtx layout.Context) layout.Dimensions {
+			// Only an outline, so that the flags that are set stand out.
+			bg, fg, border := p.PanelBg, p.FlagOffFg, p.FlagOffBg
+			if f.Set {
+				bg, fg = p.FlagOnBg, p.FlagOnFg
+				border = p.Accent
+			}
+			if f.Changed {
+				fg = p.RegChanged
+				border = p.RegChanged
+			}
+			nameCol := p.TextMuted
+			if f.Set {
+				nameCol = fg
+			}
+			if f.Changed {
+				nameCol = p.RegChanged
+			}
+			drawCard := func(gtx layout.Context) layout.Dimensions {
+				dims := components.Card(gtx, s.th, bg, border, func(gtx layout.Context) layout.Dimensions {
+					gtx = fullWidth(gtx)
+					return layout.Inset{Top: pad, Bottom: pad, Left: unit.Dp(3), Right: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: axis, Alignment: layout.Middle, Spacing: layout.SpaceAround}.Layout(gtx,
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								l := s.th.Label(config.SectionRegisters, font.SemiBold, name)
+								l.Alignment = text.Middle
+								l.TextSize = max(s.th.Section(config.SectionRegisters).Size*0.85, 9)
+								l.LineHeight = l.TextSize * 1.15
+								l.Color = nameCol
+								l.MaxLines = 1
+								return l.Layout(gtx)
+							}),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								l := s.th.Label(config.SectionRegisters, font.Bold, bit)
+								l.Alignment = text.Middle
+								l.Color = fg
+								l.MaxLines = 1
+								return l.Layout(gtx)
+							}),
+						)
+					})
+				})
+				if canEdit && i < len(s.flagBtns) && gtx.Focused(&s.flagBtns[i]) {
+					strokeInsetRect(gtx.Ops, dims.Size, max(gtx.Dp(s.th.FocusRingWidth), 1), p.FocusRing)
+				}
+				defer clip.Rect{Max: dims.Size}.Push(gtx.Ops).Pop()
+				semantic.LabelOp(semLabel).Add(gtx.Ops)
+				return dims
+			}
+			if canEdit && i < len(s.flagBtns) {
+				return s.flagBtns[i].Layout(gtx, drawCard)
+			}
+			return drawCard(gtx)
+		}
+	}
+
+	return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		if gtx.Constraints.Max.X < gtx.Dp(unit.Dp(240)) {
+			tileW := max((gtx.Constraints.Max.X-3*gtx.Dp(4))/4, 0) // four in a row
+			var buf [12]layout.Widget
+			children := buf[:0]
+			for i, f := range flags {
+				w := tile(i, f, layout.Horizontal, 2)
+				children = append(children, func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Max.X = tileW
+					return w(gtx)
+				})
+			}
+			return components.Flow(gtx, 4, children...)
+		}
+		var buf [16]layout.FlexChild
+		items := buf[:0]
+		for i, f := range flags {
+			if i > 0 {
+				items = append(items, layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout))
+			}
+			items = append(items, layout.Flexed(1, tile(i, f, layout.Vertical, 4)))
+		}
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, items...)
 	})
 }
 
@@ -1001,22 +1138,24 @@ func (t registerTable) sides() (left, right unit.Dp) {
 
 // registerTable is what the register header and rows of a frame are drawn from.
 type registerTable struct {
-	regs           []debug.RegisterEntry
-	nameW, valueW  int
-	cols           regColumnFit // of the rows
-	head           regColumnFit // of the headings
-	compact        bool         // the rows show one value column
-	zebra, canEdit bool
-	short          bool        // the column is too short for many rows
-	stop           liveStopKey // the stop on show, zero while the program runs
+	regs             []debug.RegisterEntry
+	nameW, valueW    int
+	cols             regColumnFit // of the rows
+	head             regColumnFit // of the headings
+	compact          bool         // the rows show one value column
+	zebra, canEdit   bool
+	short            bool        // the column is too short for many rows
+	showBinaryToggle bool        // shows the "Binary Context" return toggle in the header
+	stop             liveStopKey // the stop on show, zero while the program runs
 }
 
 func (s *Shell) registerTable(gtx layout.Context, snap app.StateSnapshot) registerTable {
 	tbl := registerTable{
-		regs:    snap.Debug.Registers,
-		nameW:   gtx.Dp(unit.Dp(float32(s.th.Section(config.SectionRegisters).Size) * 3.6)),
-		zebra:   snap.ZebraRows,
-		canEdit: snap.DebugState == app.DebugStopped && snap.HistoryCursor < 0,
+		regs:             snap.Debug.Registers,
+		nameW:            gtx.Dp(unit.Dp(float32(s.th.Section(config.SectionRegisters).Size) * 3.6)),
+		zebra:            snap.ZebraRows,
+		showBinaryToggle: s.binaryContextAvailable(snap) && s.binaryDock.showCPU,
+		canEdit:          snap.DebugState == app.DebugStopped && snap.HistoryCursor < 0,
 	}
 	if snap.DebugState == app.DebugStopped || snap.HistoryCursor >= 0 {
 		tbl.stop = liveStopKey{snap.StopSeq, snap.HistoryCursor}
@@ -1125,41 +1264,30 @@ func (s *Shell) regListInUse(gtx layout.Context) bool {
 		slices.ContainsFunc(s.regValRows, pressed) || slices.ContainsFunc(s.regEditBtns, pressed)
 }
 
-// layoutRegistersHeader draws the title of the registers and the headings of
-// their columns.
+// layoutRegistersHeader draws the title of the registers with inline format
+// toggle chips and the Copy action.
 func (s *Shell) layoutRegistersHeader(gtx layout.Context, tbl registerTable) layout.Dimensions {
-	divider := layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return components.HDivider(gtx, s.th.Palette.Border)
-	})
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(s.layoutRegistersTitle),
-		divider,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			padLeft, _ := tbl.sides()
-			return layout.Inset{Top: unit.Dp(3), Bottom: unit.Dp(3), Left: padLeft}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-					layout.Rigid(layout.Spacer{Width: tbl.markWidth()}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Dimensions{Size: image.Pt(min(tbl.nameW, gtx.Constraints.Max.X), 0)}
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return s.regCols.layout(gtx, tbl.head, func(gtx layout.Context, col int) layout.Dimensions {
-							shown := !s.regCols.hidden[col]
-							if one, ok := s.regCols.one(); ok && tbl.compact {
-								shown = col == one
-							}
-							return components.ColumnToggle(gtx, s.th, config.SectionRegisters, &s.regCols.btns[col], regColumnModes[col].String(), shown)
-						})
-					}),
-				)
-			})
+			return s.layoutRegistersTitle(gtx, tbl)
 		}),
-		divider,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.HDivider(gtx, s.th.Palette.Border)
+		}),
 	)
 }
 
-func (s *Shell) layoutRegistersTitle(gtx layout.Context) layout.Dimensions {
+func (s *Shell) layoutRegistersTitle(gtx layout.Context, tbl registerTable) layout.Dimensions {
 	p := s.th.Palette
+	seg := func(col int) layout.Widget {
+		return func(gtx layout.Context) layout.Dimensions {
+			shown := !s.regCols.hidden[col]
+			if one, ok := s.regCols.one(); ok && tbl.compact {
+				shown = col == one
+			}
+			return components.SegmentedItem(gtx, s.th, config.SectionRegisters, &s.regCols.btns[col], regColumnModes[col].String(), shown, true)
+		}
+	}
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
 			return fillMinRect(gtx, p.HeaderBg)
@@ -1168,14 +1296,30 @@ func (s *Shell) layoutRegistersTitle(gtx layout.Context) layout.Dimensions {
 			gtx = fullWidth(gtx)
 			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(10), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						l := s.th.Label(config.SectionRegisters, font.Bold, "REGISTERS")
-						l.Color = p.TextMuted
-						return l.Layout(gtx)
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return components.Flow(gtx, 6,
+							func(gtx layout.Context) layout.Dimensions {
+								l := s.th.Label(config.SectionRegisters, font.Bold, "REGISTERS")
+								l.Color = p.TextMuted
+								l.MaxLines = 1
+								return l.Layout(gtx)
+							},
+							func(gtx layout.Context) layout.Dimensions {
+								return components.SegmentedGroup(gtx, s.th, seg(0), seg(1), seg(2))
+							},
+						)
 					}),
-					layout.Flexed(1, flexSpacer),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.CompactButton(gtx, s.th, config.SectionRegisters, &s.btnRegCopy, "Copy", p.Text, false)
+						if !tbl.showBinaryToggle {
+							return layout.Dimensions{}
+						}
+						return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return components.CompactButton(gtx, s.th, config.SectionRegisters, &s.binaryDock.btnToggleMode, "Binary Context", p.Accent, false)
+						})
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.CompactIconButton(gtx, s.th, config.SectionRegisters, &s.btnRegCopy, components.IconCopy, "Copy", p.TextMuted, false)
 					}),
 				)
 			})
@@ -1194,25 +1338,61 @@ func tabIndex(tabs []inspectorTabItem, t inspectorTab) int {
 	return slices.IndexFunc(tabs, func(it inspectorTabItem) bool { return it.tab == t })
 }
 
+// inspectorTabsWidth measures the strip with every tab in tabs.
+func (s *Shell) inspectorTabsWidth(gtx layout.Context, tabs []inspectorTabItem) int {
+	defer op.Record(gtx.Ops).Stop()
+	gtx = gtx.Disabled()
+	gtx.Constraints = layout.Constraints{Max: image.Pt(1<<20, gtx.Constraints.Max.Y)}
+	width := 0
+	for _, t := range tabs {
+		width += components.StripTab(gtx, s.th, config.SectionStack, t.btn, t.label, s.activeInspectorTab == t.tab).Size.X + gtx.Dp(1)
+	}
+	return width
+}
+
 func (s *Shell) layoutInspectorTabBar(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
+	narrow := gtx.Constraints.Max.X < gtx.Dp(220) // no room for both More and a tab
 	p := s.th.Palette
+	s.inspectorLabels.sync(snap, s.activeInspectorTab)
+	lbls := &s.inspectorLabels
+
+	if id, ok := s.inspectorMoreMenu.Update(gtx); ok {
+		switch id {
+		case "trace":
+			s.activeInspectorTab = inspectorTabTrace
+		case "history":
+			s.activeInspectorTab = inspectorTabHistory
+		case "vmmap":
+			s.activeInspectorTab = inspectorTabVMMap
+		}
+		gtx.Execute(op.InvalidateCmd{})
+	}
+	if s.btnTabMore.Clicked(gtx) {
+		if s.inspectorMoreMenu.IsOpen() {
+			s.inspectorMoreMenu.Close()
+		} else {
+			itemLabel := func(t inspectorTab, base string) string {
+				if s.activeInspectorTab == t {
+					return "* " + base
+				}
+				return base
+			}
+			s.inspectorMoreMenu.Show(image.Point{}, []components.MenuItem{
+				{ID: "trace", Label: itemLabel(inspectorTabTrace, lbls.traceLabel)},
+				{ID: "history", Label: itemLabel(inspectorTabHistory, lbls.historyLabel)},
+				{ID: "vmmap", Label: itemLabel(inspectorTabVMMap, lbls.vmmapLabel)},
+			})
+		}
+	}
+
 	all := [...]inspectorTabItem{
 		{&s.btnTabStack, "Stack", inspectorTabStack},
 		{&s.btnTabMemory, "Memory", inspectorTabMemory},
-		{&s.btnTabDisasm, "Disasm", inspectorTabDisasm},
 		{&s.btnTabSIMD, "SIMD", inspectorTabSIMD},
-		{&s.btnTabWatch, "Watch", inspectorTabWatch},
-		{&s.btnTabVMMap, "VMMap", inspectorTabVMMap},
-		{&s.btnTabHistory, "History", inspectorTabHistory},
-		{&s.btnTabTrace, "Trace", inspectorTabTrace},
+		{&s.btnTabWatch, lbls.watchLabel, inspectorTabWatch},
 	}
 	tabs := all[:]
-	if s.disasmMain {
-		i := tabIndex(tabs, inspectorTabDisasm)
-		tabs = slices.Delete(tabs, i, i+1)
-	}
-	// The strip scrolls when the tabs outgrow a narrow inspector. Bring the
-	// active tab into view when it changes, or when the strip gets another width.
+	// The pinned strip scrolls only when it outgrows a narrow or zoomed inspector.
 	s.inspectorTabs.Axis = layout.Horizontal
 	pos := s.inspectorTabs.Position
 	page := max(pos.Count-1, 1) // keeps a tab that was cut
@@ -1222,7 +1402,8 @@ func (s *Shell) layoutInspectorTabBar(gtx layout.Context, snap app.StateSnapshot
 	if s.btnTabsRight.Clicked(gtx) {
 		s.inspectorTabs.ScrollTo(min(pos.First+page, len(tabs)-1))
 	}
-	// While any tab is hidden both arrows stay, so the strip has one width and an
+	arrowsW := 0
+	// While any pinned tab is hidden both arrows stay, so the strip has one width and an
 	// arrow keeps the focus at the end it scrolls to. There it is only muted.
 	arrow := func(btn *widget.Clickable, icon components.IconID, name string, hidden *bool) layout.FlexChild {
 		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -1233,8 +1414,15 @@ func (s *Shell) layoutInspectorTabBar(gtx layout.Context, snap app.StateSnapshot
 			if *hidden {
 				fg = p.Text
 			}
-			return components.CompactIconButton(gtx, s.th, config.SectionStack, btn, icon, name, fg, false)
+			dims := components.CompactIconButton(gtx, s.th, config.SectionStack, btn, icon, name, fg, false)
+			arrowsW = 2 * dims.Size.X
+			return dims
 		})
+	}
+	overflowActive := isOverflowInspectorTab(s.activeInspectorTab)
+	moreAccent := p.Text
+	if overflowActive || lbls.traceCount+lbls.histCount > 0 {
+		moreAccent = p.Accent
 	}
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
@@ -1242,28 +1430,38 @@ func (s *Shell) layoutInspectorTabBar(gtx layout.Context, snap app.StateSnapshot
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			gtx = fullWidth(gtx)
-			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(4), Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					arrow(&s.btnTabsLeft, components.IconChevronLeft, "Earlier tabs", &s.tabsHiddenLeft),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						dims := s.inspectorTabs.Layout(gtx, len(tabs), func(gtx layout.Context, i int) layout.Dimensions {
 							t := tabs[i]
-							return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return components.CompactButton(gtx, s.th, config.SectionStack, t.btn, t.label, p.Accent, s.activeInspectorTab == t.tab)
+							return layout.Inset{Right: unit.Dp(1)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return components.StripTab(gtx, s.th, config.SectionStack, t.btn, t.label, s.activeInspectorTab == t.tab)
 							})
 						})
 						if width := gtx.Constraints.Max.X; s.activeInspectorTab != s.tabsShown || width != s.tabsWidth {
 							s.tabsShown, s.tabsWidth = s.activeInspectorTab, width
-							i, pos := tabIndex(tabs, s.activeInspectorTab), s.inspectorTabs.Position
-							last := pos.First + pos.Count - 1
-							if i < pos.First || i > last || (i == pos.First && pos.Offset > 0) || (i == last && pos.OffsetLast < 0) {
-								s.inspectorTabs.ScrollTo(i)
-								gtx.Execute(op.InvalidateCmd{})
+							i := tabIndex(tabs, s.activeInspectorTab)
+							if i >= 0 {
+								pos := s.inspectorTabs.Position
+								last := pos.First + pos.Count - 1
+								if i < pos.First || i > last || (i == pos.First && pos.Offset > 0) || (i == last && pos.OffsetLast < 0) {
+									s.inspectorTabs.ScrollTo(i)
+									gtx.Execute(op.InvalidateCmd{})
+								}
 							}
 						}
 						pos := s.inspectorTabs.Position
 						left := pos.First > 0 || pos.Offset > 0
 						right := pos.First+pos.Count < len(tabs) || pos.OffsetLast < 0
+						// The arrows take room themselves: without them all may fit.
+						if s.tabsHiddenLeft || s.tabsHiddenRight {
+							if total := s.inspectorTabsWidth(gtx, tabs); total <= gtx.Constraints.Max.X+arrowsW {
+								left, right = false, false
+								s.inspectorTabs.ScrollTo(0)
+							}
+						}
 						if left != s.tabsHiddenLeft || right != s.tabsHiddenRight {
 							s.tabsHiddenLeft, s.tabsHiddenRight = left, right
 							gtx.Execute(op.InvalidateCmd{})
@@ -1272,15 +1470,15 @@ func (s *Shell) layoutInspectorTabBar(gtx layout.Context, snap app.StateSnapshot
 					}),
 					arrow(&s.btnTabsRight, components.IconChevronRight, "More tabs", &s.tabsHiddenRight),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						if s.activeInspectorTab != inspectorTabDisasm {
-							return layout.Dimensions{}
-						}
-						return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return components.CompactButton(gtx, s.th, config.SectionStack, &s.btnDisasmPlace, "Open in main", p.Text, false)
+						return layout.Inset{Left: unit.Dp(2), Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							if narrow && !overflowActive {
+								return components.CompactIconButton(gtx, s.th, config.SectionStack, &s.btnTabMore, components.IconTreeExpanded, lbls.moreLabel, moreAccent, false)
+							}
+							return components.CompactMenuButton(gtx, s.th, config.SectionStack, &s.btnTabMore, lbls.moreLabel, moreAccent, overflowActive)
 						})
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.CompactButton(gtx, s.th, config.SectionStack, &s.btnSubCopy, "Copy", p.Text, false)
+						return components.CompactIconButton(gtx, s.th, config.SectionStack, &s.btnSubCopy, components.IconCopy, "Copy", p.TextMuted, false)
 					}),
 				)
 			})
@@ -1332,7 +1530,16 @@ func (s *Shell) layoutRegisterRows(gtx layout.Context, tbl registerTable) layout
 	p := s.th.Palette
 	regs, cols, regNameMinW, zebra, canEdit := tbl.regs, tbl.cols, tbl.nameW, tbl.zebra, tbl.canEdit
 	padLeft, padRight := tbl.sides()
-	return material.List(s.th.Material, &s.regList).Layout(gtx, len(regs), func(gtx layout.Context, i int) layout.Dimensions {
+	list := material.List(s.th.Material, &s.regList)
+	// RIP stays below the list while that scrolls, where there is room for both.
+	last := len(regs) - 1
+	pinned := false
+	if !tbl.short && regs[last].Name == "RIP" {
+		probe := gtx.Disabled()
+		probe.Constraints = layout.Constraints{Max: image.Pt(gtx.Constraints.Max.X, 1<<20)}
+		pinned = gtx.Constraints.Max.Y >= pinnedRoomRows*s.tallestRowHeight(probe, tbl, false)
+	}
+	rowAt := func(gtx layout.Context, i int) layout.Dimensions {
 		r := regs[i]
 		valColor := p.Text
 		valWeight := font.Normal
@@ -1383,15 +1590,37 @@ func (s *Shell) layoutRegisterRows(gtx layout.Context, tbl registerTable) layout
 							if !canEdit || !debug.IsWritableRegister(r.Name) || s.regEditIdx == i {
 								return layout.Dimensions{}
 							}
-							return s.regEditBtns[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							btn := &s.regEditBtns[i]
+							rowHovered := s.regValRows[i].Hovered() || btn.Hovered()
+							rowFocused := gtx.Focused(&s.regValRows[i]) || gtx.Focused(btn)
+							showCue := rowHovered || rowFocused
+							btnFocused := gtx.Focused(btn)
+							return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 								return layout.Inset{Left: unit.Dp(4), Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return components.Mark(gtx, components.IconEdit, s.th.Section(config.SectionRegisters).Size, p.TextMuted, "Edit "+r.Name)
+									sz := s.th.Section(config.SectionRegisters).Size
+									if !showCue {
+										px := max(gtx.Sp(sz), 1)
+										px = max(min(px, min(gtx.Constraints.Max.X, gtx.Constraints.Max.Y)), 1)
+										dims := layout.Dimensions{Size: image.Pt(px, px)}
+										defer clip.Rect{Max: dims.Size}.Push(gtx.Ops).Pop()
+										semantic.LabelOp("Edit " + r.Name).Add(gtx.Ops)
+										return dims
+									}
+									col := p.TextMuted
+									if btn.Hovered() || btnFocused {
+										col = p.Accent
+									}
+									dims := components.Mark(gtx, components.IconEdit, sz, col, "Edit "+r.Name)
+									if btnFocused {
+										strokeInsetRect(gtx.Ops, dims.Size, max(gtx.Dp(s.th.FocusRingWidth), 1), p.FocusRing)
+									}
+									return dims
 								})
 							})
 						}),
 					)
 					value := row
-					if r.Changed {
+					if r.Changed && (!pinned || i != last) { // RIP changes at every step
 						row = layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 							layout.Rigid(func(layout.Context) layout.Dimensions { return value }),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -1415,5 +1644,20 @@ func (s *Shell) layoutRegisterRows(gtx layout.Context, tbl registerTable) layout
 				})
 			},
 		)
-	})
+	}
+	if !pinned {
+		return list.Layout(gtx, len(regs), rowAt)
+	}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.Y = 0 // RIP follows the last row when all fit
+			return list.Layout(gtx, last, rowAt)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return components.HDivider(gtx, p.Border) }),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Max.X = max(gtx.Constraints.Max.X-gtx.Dp(list.Width()), 0)
+			gtx.Constraints.Min.X = min(gtx.Constraints.Min.X, gtx.Constraints.Max.X)
+			return rowAt(gtx, last)
+		}),
+	)
 }

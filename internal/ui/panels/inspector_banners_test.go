@@ -12,6 +12,7 @@ import (
 	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
+	"gioui.org/layout"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -114,10 +115,20 @@ func TestShortInspectorShowsARegisterRow(t *testing.T) {
 	}
 }
 
+// A taller window must not lose the last whole row of either half where the flags
+// and banners stop scrolling with the registers.
+func TestInspectorKeepsRowsAsTheWindowGrows(t *testing.T) {
+	for h := 800; h <= 1100; h += 20 {
+		ts := memoryShell(t, 1280, h, 2, longRegs)
+		assert.Positive(t, ts.wholeRegRows(), "whole register rows at height %d", h)
+		assert.Positive(t, ts.wholeMemRows(), "whole memory rows at height %d", h)
+	}
+}
+
 // At 250% the previous value of a changed register is below the pane, and
 // scrolling the registers brings all of it in.
 func TestShortInspectorScrollsToThePreviousValue(t *testing.T) {
-	ts := memoryShell(t, 1280, 800, 2.5, longRegs, changedReg(0))
+	ts := memoryShell(t, 1280, 640, 2.5, longRegs, changedReg(0))
 	top := func(label string) int {
 		for _, n := range ts.router.AppendSemantics(nil) {
 			if n.Desc.Label == label {
@@ -185,7 +196,7 @@ func (ts *testShell) assertIdle() {
 // takes the room, and gives it back when the registers get the focus. All of it
 // by keyboard. The rows below wrap and are cut there, but scroll.
 func TestShortInspectorSplitFollowsTheFocus(t *testing.T) {
-	ts := memoryShell(t, 1280, 800, 2.5, longRegs, func(snap *debug.Snapshot) {
+	ts := memoryShell(t, 1280, 680, 2.5, longRegs, func(snap *debug.Snapshot) {
 		for i := range 16 {
 			snap.Stack = append(snap.Stack, debug.StackSlot{Offset: 8 * i, Address: 0x7fffffffe000 + uint64(8*i)})
 		}
@@ -252,7 +263,7 @@ func TestShortInspectorSplitFollowsAClick(t *testing.T) {
 
 // At 250% a row is taller than its pane, and the keys reach all of it.
 func TestShortInspectorKeysReadTallRows(t *testing.T) {
-	ts := memoryShell(t, 1280, 800, 2.5, longRegs, changedReg(0), func(snap *debug.Snapshot) {
+	ts := memoryShell(t, 1280, 760, 2.5, longRegs, changedReg(0), func(snap *debug.Snapshot) {
 		for i := range 16 {
 			snap.Stack = append(snap.Stack, debug.StackSlot{Offset: 8 * i, Address: 0x7fffffffe000 + uint64(8*i)})
 		}
@@ -502,7 +513,7 @@ func TestBannersAllShowInTallPane(t *testing.T) {
 	ts.focus(&ts.shell.flagBtns[6])
 	ts.router.MoveFocus(key.FocusForward)
 	ts.settle()
-	assert.True(t, ts.focused(&ts.shell.btnRegCopy), "nothing to scroll, so no Tab stop for the banners")
+	assert.True(t, ts.focused(&ts.shell.regCols.btns[0]), "nothing to scroll, so no Tab stop for the banners")
 }
 
 // In a short window the banners take from the registers only: the tabs below
@@ -544,16 +555,79 @@ func TestBannerFocusMovesToRegistersWhenTheyFit(t *testing.T) {
 	assert.True(t, ts.focused(&ts.shell.regFocus), "the registers take the focus")
 }
 
-// The column headings scroll with the banners in a short column, so Tab has to
-// bring them into view.
+// The column chips sit in the register header, which scrolls with the banners
+// in a short column, so Tab has to bring them into view.
 func TestShortInspectorRevealsFocusedColumnHeading(t *testing.T) {
 	height := memoryShell(t, 4000, 2000, 2).lastBounds("HEX").Dy()
-	ts := memoryShell(t, 1280, 800, 2, withBanners)
+	ts := memoryShell(t, 1280, 720, 2, withBanners)
 	hex := &ts.shell.regCols.btns[0]
-	ts.focus(&ts.shell.btnRegCopy)
+	ts.focus(&ts.shell.flagBtns[6])
 	ts.router.MoveFocus(key.FocusForward)
 	ts.router.RevealFocus(image.Rect(0, 0, ts.w, ts.h))
 	ts.settle()
-	require.True(t, ts.focused(hex), "Tab goes from Copy to the first heading")
+	require.True(t, ts.focused(hex), "Tab goes from the last flag to HEX")
 	ts.assertShown(hex, "HEX", height, "focused heading")
+}
+
+func TestFlagReasonsBannerHidesMinorFlagsByDefaultAndToggles(t *testing.T) {
+	ts := memoryShell(t, 1280, 800, 1, func(snap *debug.Snapshot) {
+		snap.FlagReasons = []debug.FlagReason{
+			{Flag: "CF", Insn: "add rbx, 4", Set: false, Reason: "no carry"},
+			{Flag: "PF", Insn: "add rbx, 4", Set: false, Reason: "odd parity"},
+			{Flag: "AF", Insn: "add rbx, 4", Set: true, Reason: "half carry"},
+			{Flag: "SF", Insn: "add rbx, 4", Set: false, Reason: "positive"},
+		}
+	})
+	got := labels(&ts.router)
+	assert.Contains(t, got, "CF=0  no carry")
+	assert.Contains(t, got, "SF=0  positive")
+	assert.Contains(t, got, "+ PF/AF")
+	assert.NotContains(t, got, "PF=0  odd parity")
+	assert.NotContains(t, got, "AF=1  half carry")
+
+	ts.shell.btnToggleMinorFlags.Click()
+	ts.settle()
+	got = labels(&ts.router)
+	assert.Contains(t, got, "Hide PF/AF")
+	assert.Contains(t, got, "PF=0  odd parity")
+	assert.Contains(t, got, "AF=1  half carry")
+
+	ts.shell.btnToggleMinorFlags.Click()
+	ts.settle()
+	got = labels(&ts.router)
+	assert.Contains(t, got, "+ PF/AF")
+	assert.NotContains(t, got, "PF=0  odd parity")
+
+	// Minor-only stop renders a compact header row with the toggle.
+	tsMinor := memoryShell(t, 1280, 800, 1, func(snap *debug.Snapshot) {
+		snap.FlagReasons = []debug.FlagReason{
+			{Flag: "PF", Insn: "add rax, 1", Set: true, Reason: "even parity"},
+		}
+	})
+	gotMinor := labels(&tsMinor.router)
+	assert.Contains(t, gotMinor, "+ PF")
+	assert.NotContains(t, gotMinor, "PF=1  even parity")
+}
+
+// RIP stays on screen while the other registers scroll, and keeps one line.
+func TestRIPStaysBelowTheRegisters(t *testing.T) {
+	ts := memoryShell(t, 1520, 1020, 1.3, longRegs, func(d *debug.Snapshot) {
+		rip := &d.Registers[len(d.Registers)-1]
+		require.Equal(t, "RIP", rip.Name)
+		rip.PrevValue, rip.Changed = rip.Value-1, true
+	})
+	s := ts.shell
+	require.Positive(t, s.regList.Position.Count)
+	require.Less(t, s.regList.Position.Count, len(s.ctrl.Snapshot().Debug.Registers)-1, "the list scrolls")
+	rip := func() image.Rectangle {
+		i := len(s.ctrl.Snapshot().Debug.Registers) - 1
+		return ts.lastBounds(fmt.Sprintf("0x%016X", s.ctrl.Snapshot().Debug.Registers[i].Value))
+	}
+	at := rip()
+	assert.GreaterOrEqual(t, at.Dy(), ts.lineHeight())
+	assert.LessOrEqual(t, at.Max.Y, ts.lastBounds("Memory").Min.Y)
+
+	s.regList.Position = layout.Position{First: 6, BeforeEnd: true}
+	ts.settle()
+	assert.Equal(t, at, rip(), "scrolling the others leaves it in place")
 }

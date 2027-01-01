@@ -2,6 +2,7 @@ package theme
 
 import (
 	"fmt"
+	"image/color"
 	"math"
 
 	"gioui.org/font"
@@ -25,6 +26,7 @@ const (
 	ScopeNumber          gvsyntax.StyleScope = "asm.number"
 	ScopeString          gvsyntax.StyleScope = "asm.string"
 	ScopeComment         gvsyntax.StyleScope = "asm.comment"
+	ScopeHiddenAnchor    gvsyntax.StyleScope = "asm.tutorial.anchor"
 )
 
 // SectionTextStyle holds UI-scaled Gio font metrics resolved for a single IDE section.
@@ -187,6 +189,7 @@ func (r *ResolvedTheme) EditorColorScheme() gvsyntax.ColorScheme {
 	cs.AddStyle(ScopeNumber, 0, gvcolor.MakeColor(p.Number), transparent)
 	cs.AddStyle(ScopeString, 0, gvcolor.MakeColor(p.String), transparent)
 	cs.AddStyle(ScopeComment, gvsyntax.Italic, gvcolor.MakeColor(p.Comment), transparent)
+	cs.AddStyle(ScopeHiddenAnchor, 0, gvcolor.MakeColor(color.NRGBA{R: 1, A: 0}), transparent)
 	return cs
 }
 

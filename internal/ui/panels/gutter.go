@@ -15,7 +15,10 @@ import (
 
 	"github.com/arthurdm10/ayra-ide/internal/app"
 	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/lang"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 	uitheme "github.com/arthurdm10/ayra-ide/internal/ui/theme"
+	"github.com/arthurdm10/ayra-ide/internal/workspace"
 
 	"gioui.org/f32"
 	"gioui.org/io/event"
@@ -42,7 +45,8 @@ type BreakpointGutter struct {
 	tabID      string                        // tab the editor holds; breakpoints belong to it
 	onEdit     func(tabID string, line0 int) // opens the breakpoint dialog; nil disables Ctrl+click
 	hovered    bool                          // the pointer is where a click toggles a breakpoint
-	hoverY     float32                       // the pointer's place in the visible gutter; its line changes on scrolling
+	stops      lineStops
+	hoverY     float32 // the pointer's place in the visible gutter; its line changes on scrolling
 }
 
 var (
@@ -96,7 +100,7 @@ func (g *BreakpointGutter) Priority() int { return 200 }
 // Width returns the horizontal width reserved for breakpoint and RIP markers;
 // the Gio metric applies the UI scale.
 func (g *BreakpointGutter) Width(_ layout.Context, _ *text.Shaper, _ text.Parameters, _ int) unit.Dp {
-	return unit.Dp(18)
+	return unit.Dp(16)
 }
 
 // HandleClick toggles the breakpoint on the clicked 0-based editor line via
@@ -128,6 +132,9 @@ func (g *BreakpointGutter) HandleHover(line int) *gutter.HoverInfo {
 	if g.ctrl != nil {
 		if opts, ok := g.ctrl.BreakpointAt(g.tabID, line); ok {
 			parts = append(parts, breakpointHover(opts))
+			if note := g.stops.note(line, opts); note != "" {
+				parts = append(parts, note)
+			}
 			switch {
 			case g.onEdit == nil:
 			case opts == app.BreakpointOptions{}:
@@ -141,6 +148,70 @@ func (g *BreakpointGutter) HandleHover(line int) *gutter.HoverInfo {
 		return nil
 	}
 	return &gutter.HoverInfo{Text: strings.Join(parts, "\n")}
+}
+
+// lineStops remembers where breakpoints on the lines of the active tab stop.
+type lineStops struct {
+	tabID     string
+	content   string
+	assembler toolchain.Kind
+	stops     []lang.LineStop // of assembly source, else empty
+}
+
+// syncStops reads the source again when it changed. Only a tab with breakpoints
+// needs it.
+func (g *BreakpointGutter) syncStops(snap app.StateSnapshot) {
+	st := &g.stops
+	if len(snap.Breakpoints) == 0 {
+		*st = lineStops{}
+		return
+	}
+	if st.tabID == snap.ActiveTabID && st.content == snap.ActiveContent && st.assembler == snap.Assembler {
+		return
+	}
+	*st = readLineStops(snap)
+}
+
+func readLineStops(snap app.StateSnapshot) lineStops {
+	id := snap.ActiveTabID
+	st := lineStops{tabID: id, content: snap.ActiveContent, assembler: snap.Assembler}
+	if strings.HasPrefix(id, "scratch:") || workspace.IsAssemblyFile(id) {
+		st.stops = lang.LineStops(st.content, string(st.assembler))
+	}
+	return st
+}
+
+// at returns where a breakpoint on the 0-based line stops.
+func (st *lineStops) at(line int) lang.LineStop {
+	if line < 0 || line >= len(st.stops) {
+		return lang.StopsHere
+	}
+	return st.stops[line]
+}
+
+// mark returns how the breakpoint with options o on the 0-based line is drawn.
+func (st *lineStops) mark(line int, o app.BreakpointOptions) app.BreakpointMark {
+	if !o.Disabled {
+		switch st.at(line) {
+		case lang.StopsBelow:
+			return app.BreakpointBelow
+		case lang.StopsNever:
+			return app.BreakpointNever
+		}
+	}
+	return o.Mark()
+}
+
+// note says why the breakpoint with options o does not act on the 0-based line,
+// or is "".
+func (st *lineStops) note(line int, o app.BreakpointOptions) string {
+	switch st.mark(line, o) {
+	case app.BreakpointBelow:
+		return "No code here: applies to the next instruction"
+	case app.BreakpointNever:
+		return "No code from here on: never reached"
+	}
+	return ""
 }
 
 // breakpointHover describes a breakpoint's options in one line.
@@ -259,7 +330,7 @@ func (g *BreakpointGutter) Layout(gtx layout.Context, ctx gutter.GutterContext) 
 		mark := app.NoBreakpoint
 		if g.ctrl != nil {
 			if opts, ok := g.ctrl.BreakpointAt(g.tabID, para.Index); ok {
-				mark = opts.Mark()
+				mark = g.stops.mark(para.Index, opts)
 			}
 		}
 		isActive := g.activeLine > 0 && para.Index == g.activeLine-1
@@ -267,7 +338,7 @@ func (g *BreakpointGutter) Layout(gtx layout.Context, ctx gutter.GutterContext) 
 			g.tabID != "" && (para.Index == ctx.CurrentLine || para.Index == hoveredLine) // one can go here
 		bpX, ripX := markerCenters(float32(w), marked && isActive)
 		if marked {
-			paintBreakpoint(gtx, f32.Pt(bpX, cy), mark, isActive, p.BreakpointDot)
+			paintBreakpoint(gtx, f32.Pt(bpX, cy), mark, isActive, p)
 		}
 
 		if isActive {

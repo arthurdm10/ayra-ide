@@ -140,8 +140,11 @@ func (s *Shell) layoutRegPreview(gtx layout.Context, tbl registerTable, i int, d
 		return dims
 	}
 	semantic.DescriptionOp(v.full[i]).Add(gtx.Ops)
-	x := 0 // after the hidden columns too, which still have a heading
-	for _, w := range tbl.cols.w {
+	x := 0
+	for col, w := range tbl.cols.w {
+		if s.regCols.hidden[col] || w <= 0 {
+			continue
+		}
 		x += w + tbl.cols.gap
 	}
 	room := gtx.Constraints.Max.X - x

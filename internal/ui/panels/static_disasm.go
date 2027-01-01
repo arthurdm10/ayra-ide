@@ -6,9 +6,11 @@ import (
 	"image/color"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/arthurdm10/ayra-ide/internal/app"
 	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/lang"
 	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 	"github.com/arthurdm10/ayra-ide/internal/ui/components"
 
@@ -40,6 +42,7 @@ type staticMarks struct {
 	bp      bool // a breakpoint is set here
 	aligned bool // the listing begins at a known instruction, so one can be set
 	rip     bool // this is the current instruction
+	colored bool // the instruction is drawn in the syntax colors
 	actions bool // the session is paused inside the file: run to and set PC
 }
 
@@ -64,7 +67,7 @@ func pooledRow(pool *[]staticRow, i int) *staticRow {
 	return r
 }
 
-// staticDisasmShown reports whether the Disasm tab shows the static listing
+// staticDisasmShown reports whether the Disassembly tab shows the static listing
 // rather than the live window of a debug session. A session of the opened binary
 // keeps the listing for as long as it can show where the program is.
 func staticDisasmShown(snap app.StateSnapshot) bool {
@@ -106,7 +109,7 @@ func (s *Shell) syncStaticListing(a app.Analysis) {
 		}
 		pos := s.staticList.Position
 		if a.Selected >= 0 && (newListing || a.Selected <= pos.First || a.Selected >= pos.First+pos.Count-1) {
-			s.staticList.ScrollTo(max(a.Selected-3, 0)) // with some context above
+			s.scrollStaticTo(a.Selected)
 		}
 	}
 }
@@ -118,10 +121,10 @@ func (s *Shell) staticKeys(gtx layout.Context, a app.Analysis) {
 	sel, pos := a.Selected, s.staticList.Position
 	for {
 		ev, ok := gtx.Event(
-			key.Filter{Focus: s.disasmTag(), Name: key.NameUpArrow},
-			key.Filter{Focus: s.disasmTag(), Name: key.NameDownArrow},
-			key.Filter{Focus: s.disasmTag(), Name: key.NameReturn},
-			key.Filter{Focus: s.disasmTag(), Name: key.NameEnter},
+			key.Filter{Focus: &s.mainFocus, Name: key.NameUpArrow},
+			key.Filter{Focus: &s.mainFocus, Name: key.NameDownArrow},
+			key.Filter{Focus: &s.mainFocus, Name: key.NameReturn},
+			key.Filter{Focus: &s.mainFocus, Name: key.NameEnter},
 		)
 		if !ok {
 			return
@@ -161,11 +164,16 @@ func (s *Shell) layoutStaticDisasm(gtx layout.Context, snap app.StateSnapshot) l
 	s.syncStaticListing(a)
 	s.updateViewTabs(gtx, a)
 	view := s.shownView(a)
+	wideHeader := a.Listing != nil && gtx.Constraints.Max.X >= gtx.Dp(680)
+	inlineGraph := view == viewGraph && a.Listing != nil && gtx.Constraints.Max.X >= gtx.Dp(560)
+	if view == viewGraph {
+		s.updateCFGButtons(gtx, a)
+	}
 	// Built even when another view is shown: it keeps the row clicks current.
 	var body layout.Widget
 	switch {
 	case view == viewGraph:
-		body = func(gtx layout.Context) layout.Dimensions { return s.layoutCFG(gtx, a) }
+		body = func(gtx layout.Context) layout.Dimensions { return s.layoutCFG(gtx, a, !inlineGraph) }
 	case view != viewListing:
 		body = s.binaryViewBody(gtx, a, view)
 	}
@@ -175,7 +183,7 @@ func (s *Shell) layoutStaticDisasm(gtx layout.Context, snap app.StateSnapshot) l
 		r := s.staticRowFor(i)
 		if r.click.Clicked(gtx) {
 			s.ctrl.SelectInsn(i)
-			gtx.Execute(key.FocusCmd{Tag: s.disasmTag()}) // for the arrows and Enter
+			gtx.Execute(key.FocusCmd{Tag: &s.mainFocus}) // for the arrows and Enter
 			gtx.Execute(op.InvalidateCmd{})
 		}
 		// The buttons lie on the row, so their clicks are also row clicks.
@@ -257,16 +265,19 @@ func (s *Shell) layoutStaticDisasm(gtx layout.Context, snap app.StateSnapshot) l
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return s.layoutStaticHeader(gtx, a, info)
+			return s.layoutStaticHeader(gtx, a, info, wideHeader)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return s.layoutBinaryRun(gtx, a, snap.DebugState == app.DebugIdle && !snap.Busy)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if wideHeader {
+				return layout.Dimensions{}
+			}
 			return s.layoutViewTabs(gtx, a)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return s.layoutStaticNav(gtx, a)
+			return s.layoutStaticNav(gtx, a, inlineGraph)
 		}),
 		message(loading, false),
 		message(a.Err, true),
@@ -285,6 +296,16 @@ func (s *Shell) layoutStaticDisasm(gtx layout.Context, snap app.StateSnapshot) l
 			if body != nil {
 				return body(gtx)
 			}
+			defer func() {
+				// In a short pane the rows above push the selection out.
+				if s.staticFollow && a.Selected >= 0 {
+					if pos := s.staticList.Position; a.Selected >= pos.First+pos.Count {
+						scrollToSelection(&s.staticList, pos, a.Selected)
+						gtx.Execute(op.InvalidateCmd{})
+					}
+				}
+				s.staticFollow = false
+			}()
 			return material.List(s.th.Material, &s.staticList).Layout(gtx, rows, func(gtx layout.Context, i int) layout.Dimensions {
 				if i == len(insns) {
 					last := insns[i-1]
@@ -305,14 +326,16 @@ func (s *Shell) layoutStaticDisasm(gtx layout.Context, snap app.StateSnapshot) l
 				if snap.BinaryDebug && snap.DebugState == app.DebugStopped && snap.BinaryPCInside {
 					m.actions, m.rip = true, insns[i].Addr == snap.BinaryPC
 				}
+				m.colored = insnColored(a.Info, m.rip)
 				return s.layoutStaticRow(gtx, snap.ZebraRows, i, i == a.Selected, &insns[i], text, m)
 			})
 		}),
 	)
 }
 
-// layoutStaticNav draws the go-to field, its error and the history buttons.
-func (s *Shell) layoutStaticNav(gtx layout.Context, a app.Analysis) layout.Dimensions {
+// layoutStaticNav draws the go-to field, its error, the history buttons, and
+// (on wide panes in Graph view) the inline zoom/fit/callers controls.
+func (s *Shell) layoutStaticNav(gtx layout.Context, a app.Analysis, inlineGraph bool) layout.Dimensions {
 	for {
 		ev, ok := s.gotoInput.Update(gtx)
 		if !ok {
@@ -323,7 +346,7 @@ func (s *Shell) layoutStaticNav(gtx layout.Context, a app.Analysis) layout.Dimen
 			if err := s.ctrl.GotoBinary(s.gotoInput.Text()); err != nil {
 				s.gotoErr = err.Error()
 			} else {
-				gtx.Execute(key.FocusCmd{Tag: s.disasmTag()})
+				gtx.Execute(key.FocusCmd{Tag: &s.mainFocus})
 			}
 			gtx.Execute(op.InvalidateCmd{})
 		}
@@ -360,6 +383,23 @@ func (s *Shell) layoutStaticNav(gtx layout.Context, a app.Analysis) layout.Dimen
 			}),
 			button(a.CanBack, &s.btnBinaryBack, "Back"),
 			button(a.CanForward, &s.btnBinaryFwd, "Forward"),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if !inlineGraph {
+					return layout.Dimensions{}
+				}
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							dg := gtx
+							dg.Constraints.Max.Y = gtx.Dp(18)
+							return components.VDivider(dg, p.Border)
+						})
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return s.layoutCFGControls(gtx, a, true)
+					}),
+				)
+			}),
 		)
 	})
 }
@@ -410,8 +450,9 @@ func (s *Shell) layoutBinaryRun(gtx layout.Context, a app.Analysis, idle bool) l
 	})
 }
 
-// layoutStaticHeader draws the file's name and its buttons.
-func (s *Shell) layoutStaticHeader(gtx layout.Context, a app.Analysis, info string) layout.Dimensions {
+// layoutStaticHeader draws the file's name, metadata, actions, and (on wide
+// panes) the view tabs inline on one row.
+func (s *Shell) layoutStaticHeader(gtx layout.Context, a app.Analysis, info string, inlineViews bool) layout.Dimensions {
 	p := s.th.Palette
 	text := func(weight font.Weight, txt string, muted bool) layout.Widget {
 		return func(gtx layout.Context) layout.Dimensions {
@@ -423,7 +464,46 @@ func (s *Shell) layoutStaticHeader(gtx layout.Context, a app.Analysis, info stri
 			return l.Layout(gtx)
 		}
 	}
+	flavorBtn := layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		if a.Listing == nil {
+			return layout.Dimensions{}
+		}
+		label := "Flavor: AT&T"
+		if a.Listing.Syntax == "intel" {
+			label = "Flavor: Intel"
+		}
+		return components.CompactButton(gtx, s.th, config.SectionEditor, &s.btnDisasmSyntax, label, p.Accent, false)
+	})
+	openCloseBtn := layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Left: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			if !a.Opened {
+				return s.layoutOpenBinaryButton(gtx)
+			}
+			return components.CompactIconButton(gtx, s.th, config.SectionEditor, &s.btnCloseBinary, components.IconClose, "Close binary", p.TextMuted, false)
+		})
+	})
 	return layout.Inset{Top: unit.Dp(3), Bottom: unit.Dp(3), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		if inlineViews {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Max.X /= 4 // a long name leaves room for the tabs and buttons
+					return text(font.Bold, a.Name, false)(gtx)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if info == "" {
+						return layout.Dimensions{}
+					}
+					return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(8)}.Layout(gtx, text(font.Normal, info, true))
+				}),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return s.layoutViewTabsInline(gtx, a)
+					})
+				}),
+				flavorBtn,
+				openCloseBtn,
+			)
+		}
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -431,24 +511,8 @@ func (s *Shell) layoutStaticHeader(gtx layout.Context, a app.Analysis, info stri
 					layout.Rigid(text(font.Normal, info, true)),
 				)
 			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if a.Listing == nil {
-					return layout.Dimensions{}
-				}
-				label := "Flavor: AT&T"
-				if a.Listing.Syntax == "intel" {
-					label = "Flavor: Intel"
-				}
-				return components.CompactButton(gtx, s.th, config.SectionEditor, &s.btnDisasmSyntax, label, p.Accent, false)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					if !a.Opened {
-						return s.layoutOpenBinaryButton(gtx)
-					}
-					return components.CompactIconButton(gtx, s.th, config.SectionEditor, &s.btnCloseBinary, components.IconClose, "Close binary", p.TextMuted, false)
-				})
-			}),
+			flavorBtn,
+			openCloseBtn,
 		)
 	})
 }
@@ -467,8 +531,9 @@ func (s *Shell) layoutStaticRow(gtx layout.Context, zebra bool, i int, selected 
 	}
 	marker, weight := " ", font.Normal
 	if selected {
-		// Only Text is contrast-checked on ActiveLineBg for every theme.
-		bg, addrColor, sideColor = p.ActiveLineBg, p.Text, p.Text
+		// Of the colors here, only Text and the syntax colors are contrast-checked
+		// on ActiveLineBg for every theme.
+		bg, addrColor, sideColor = config.ThinTint(p.ActiveLineBg, p.PanelBg), p.Text, p.Text
 		marker, weight = "›", font.Bold
 	}
 	if m.rip {
@@ -485,6 +550,26 @@ func (s *Shell) layoutStaticRow(gtx layout.Context, zebra bool, i int, selected 
 			l.MaxLines = 1
 			return l.Layout(gtx)
 		}
+	}
+
+	insn := func(gtx layout.Context) layout.Dimensions {
+		l := s.th.Label(config.SectionEditor, weight, in.Text)
+		l.MaxLines = 1
+		if !m.colored {
+			return l.Layout(gtx)
+		}
+		return layoutTokens(gtx, &s.th.Palette, l, s.insnTokens(in.Text))
+	}
+	side := func(gtx layout.Context) layout.Dimensions {
+		l := s.th.Label(config.SectionEditor, font.Normal, symbol)
+		l.Color, l.MaxLines = sideColor, 1
+		if !m.colored || symbol == "" {
+			return l.Layout(gtx)
+		}
+		// Not scanned: the string can hold quotes and "<".
+		end := utf8.RuneCountInString(str)
+		tokens := [2]lang.Token{{End: end, Kind: lang.TokenString}, {Start: end, End: utf8.RuneCountInString(symbol), Kind: lang.TokenLabel}}
+		return layoutTokens(gtx, &s.th.Palette, l, tokens[:])
 	}
 
 	button := func(btn *widget.Clickable, width unit.Dp, name, txt string, fg color.NRGBA) layout.FlexChild {
@@ -510,7 +595,7 @@ func (s *Shell) layoutStaticRow(gtx layout.Context, zebra bool, i int, selected 
 				if in.Label == "" {
 					return layout.Dimensions{}
 				}
-				return layout.Inset{Top: unit.Dp(4), Left: unit.Dp(6)}.Layout(gtx, cell(font.Bold, in.Label+":", p.Text))
+				return layout.Inset{Top: unit.Dp(4), Left: unit.Dp(6)}.Layout(gtx, cell(font.Bold, in.Label+":", p.Label))
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Background{}.Layout(gtx,
@@ -531,8 +616,8 @@ func (s *Shell) layoutStaticRow(gtx layout.Context, zebra bool, i int, selected 
 								})),
 								layout.Rigid(cell(font.Normal, fmt.Sprintf("0x%-10x ", in.Addr), addrColor)),
 								// Shares, so long opcodes cannot push the instruction out.
-								layout.Flexed(0.5, cell(weight, in.Text, p.Text)),
-								layout.Flexed(0.2, cell(font.Normal, symbol, sideColor)),
+								layout.Flexed(0.5, insn),
+								layout.Flexed(0.2, side),
 								layout.Flexed(0.3, cell(font.Normal, in.Opcodes, sideColor)),
 								column(m.actions, button(&r.setPC, 18, "Set next instruction", " |→", p.Warning)),
 								column(m.actions, button(&r.run, 18, "Run to here", " →|", p.Accent)),

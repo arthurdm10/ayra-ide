@@ -11,6 +11,7 @@ import (
 	"hash/maphash"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/oligo/gvcode"
 	gvsyntax "github.com/oligo/gvcode/textstyle/syntax"
@@ -168,21 +169,51 @@ func caretAfterRewrite(old, text []rune, caret int) int {
 
 func (s *Shell) rehighlight() {
 	text := s.sourceText()
-	s.syntaxTokens = s.syntaxTokens[:0]
-	for _, t := range s.sourceTokens(text) {
-		scope := uitheme.ScopeForToken(t.Kind)
-		if scope == "" {
-			continue
-		}
-		s.syntaxTokens = append(s.syntaxTokens, gvsyntax.Token{
-			Start: t.Start,
-			End:   t.End,
-			Scope: scope,
-		})
+	tokens := s.sourceTokens(text)
+	if s.concealingAnchors {
+		s.syntaxTokens = appendConcealedTokens(s.syntaxTokens[:0], text, tokens)
+	} else {
+		s.syntaxTokens = appendSyntaxTokens(s.syntaxTokens[:0], tokens)
 	}
 	s.editor.SetSyntaxTokens(s.syntaxTokens...)
 	s.refreshFolds()
 	s.applyTutorialHighlightsFromPtr()
+}
+
+// appendSyntaxTokens appends the styled tokens to dst. It runs over the whole
+// source at every edit, so lesson-only work belongs in appendConcealedTokens.
+func appendSyntaxTokens(dst []gvsyntax.Token, tokens []lang.Token) []gvsyntax.Token {
+	for _, t := range tokens {
+		if scope := uitheme.ScopeForToken(t.Kind); scope != "" {
+			dst = append(dst, gvsyntax.Token{Start: t.Start, End: t.End, Scope: scope})
+		}
+	}
+	return dst
+}
+
+// appendConcealedTokens is appendSyntaxTokens with the @anchors in comments hidden.
+func appendConcealedTokens(dst []gvsyntax.Token, text string, tokens []lang.Token) []gvsyntax.Token {
+	byteOff, runeOff := 0, 0
+	for i, t := range tokens {
+		if t.Kind != lang.TokenComment {
+			dst = appendSyntaxTokens(dst, tokens[i:i+1])
+			continue
+		}
+		for runeOff < t.Start && byteOff < len(text) {
+			_, sz := utf8.DecodeRuneInString(text[byteOff:])
+			byteOff += sz
+			runeOff++
+		}
+		endByte, endRune := byteOff, runeOff
+		for endRune < t.End && endByte < len(text) {
+			_, sz := utf8.DecodeRuneInString(text[endByte:])
+			endByte += sz
+			endRune++
+		}
+		dst = appendCommentTokens(dst, text[byteOff:endByte], t.Start, true)
+		byteOff, runeOff = endByte, endRune
+	}
+	return dst
 }
 
 func (s *Shell) layoutEditorPane(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
@@ -192,14 +223,8 @@ func (s *Shell) layoutEditorPane(gtx layout.Context, snap app.StateSnapshot) lay
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			var dims layout.Dimensions
-			dims, snap = s.layoutTabStrip(gtx, snap)
+			dims, snap = s.layoutEditorHeaderRow(gtx, snap)
 			return dims
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.HDivider(gtx, p.Border)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return s.layoutEditorInfoBar(gtx, snap)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.HDivider(gtx, p.Border)
@@ -250,6 +275,14 @@ func (s *Shell) layoutEditorPane(gtx layout.Context, snap app.StateSnapshot) lay
 						}
 						return dims
 					})
+					if len(snap.Tabs) == 0 {
+						hint := s.keyLabel("No file open. New tab", app.CmdTabNew) + s.keyLabel(" or open a file", app.CmdOpenFile)
+						layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							l := s.th.Label(config.SectionWorkspace, font.Normal, hint)
+							l.Color = p.TextMuted
+							return l.Layout(gtx)
+						})
+					}
 					s.layoutEditorScrollbars(gtx, gtx.Dp(left)+s.editor.GutterWidth())
 					return dims
 				},
@@ -258,7 +291,34 @@ func (s *Shell) layoutEditorPane(gtx layout.Context, snap app.StateSnapshot) lay
 	)
 }
 
-func (s *Shell) layoutEditorInfoBar(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
+// layoutEditorHeaderRow draws the tab strip with right-aligned status and
+// action controls merged onto the same row, eliminating the duplicate filename
+// sub-bar.
+func (s *Shell) layoutEditorHeaderRow(gtx layout.Context, snap app.StateSnapshot) (layout.Dimensions, app.StateSnapshot) {
+	p := s.th.Palette
+	dims := layout.Background{}.Layout(gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			return fillMinRect(gtx, p.HeaderBg)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			gtx = fullWidth(gtx)
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					var d layout.Dimensions
+					d, snap = s.layoutTabStrip(gtx, snap)
+					return d
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Max.X = gtx.Constraints.Max.X * 3 / 5 // they wrap before the tabs lose their room
+					return s.layoutEditorTabControls(gtx, snap)
+				}),
+			)
+		},
+	)
+	return dims, snap
+}
+
+func (s *Shell) layoutEditorTabControls(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
 	p := s.th.Palette
 
 	var activeTab app.TabSummary
@@ -268,96 +328,78 @@ func (s *Shell) layoutEditorInfoBar(gtx layout.Context, snap app.StateSnapshot) 
 		hasActive = true
 	}
 
-	pathLabel := snap.ActiveRelPath
-	if pathLabel == "" {
-		if hasActive && activeTab.Title != "" {
-			pathLabel = activeTab.Title + " (scratch)"
-		} else {
-			pathLabel = s.keyLabel("No file open. New tab", app.CmdTabNew) + s.keyLabel(" or open a file", app.CmdOpenFile)
-		}
-	}
+	showDisk := hasActive && (activeTab.Deleted || activeTab.Conflict)
+	showSyscall := s.activeSyscallLabel != ""
+	showBP := len(snap.Breakpoints) > 0
+	// The closures below reach the heap, and would take all of snap with them.
+	covCount, inlaysOn := snap.CoverageCount, snap.ShowInlays
+	showCov := covCount > 0
+	showInlays := len(snap.History) > 0
+	showAnchors := s.tutorialPtr != nil && s.tutorialPtr.Active != nil
 	showSave := hasActive && !activeTab.Scratch && activeTab.Dirty
-	bpLabel := fmt.Sprintf("%d breakpoints", len(snap.Breakpoints))
-	if len(snap.Breakpoints) == 1 {
-		bpLabel = "1 breakpoint"
+	if !showDisk && !showSyscall && !showBP && !showCov && !showInlays && !showAnchors && !showSave {
+		return layout.Dimensions{}
 	}
 
-	return layout.Background{}.Layout(gtx,
-		func(gtx layout.Context) layout.Dimensions {
-			return fillMinRect(gtx, p.HeaderBg)
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			gtx = fullWidth(gtx)
-			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				children := []layout.FlexChild{
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						l := s.th.Label(config.SectionWorkspace, font.SemiBold, pathLabel)
-						l.Color = p.Text
-						l.MaxLines = 1
-						return l.Layout(gtx)
-					}),
-				}
-				if hasActive && (activeTab.Deleted || activeTab.Conflict) {
-					diskLabel := "changed on disk"
-					if activeTab.Deleted {
-						diskLabel = "deleted on disk"
-					}
-					children = append(children,
-						layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							l := s.th.Label(config.SectionWorkspace, font.SemiBold, diskLabel)
-							l.Color = p.Warning
-							return l.Layout(gtx)
-						}),
-					)
-				}
-				if s.activeSyscallLabel != "" {
-					children = append(children,
-						layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return components.Pill(gtx, s.th, config.SectionWorkspace, s.activeSyscallLabel, p.PanelBg, p.Accent)
-						}),
-					)
-				}
-				children = append(children,
-					layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						l := s.th.Label(config.SectionWorkspace, font.Normal, bpLabel)
-						l.Color = p.TextMuted
-						l.MaxLines = 1
-						return l.Layout(gtx)
-					}),
-				)
-				if snap.CoverageCount > 0 {
-					children = append(children,
-						layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return components.CompactButtonWithIcon(gtx, s.th, config.SectionWorkspace, &s.btnClearCov, components.IconCheck, fmt.Sprintf("Clear Coverage (%d)", snap.CoverageCount), p.Accent, false)
-						}),
-					)
-				}
-				if len(snap.History) > 0 {
-					label := "Inlays: off"
-					if snap.ShowInlays {
-						label = "Inlays: on"
-					}
-					children = append(children,
-						layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return components.CompactButton(gtx, s.th, config.SectionWorkspace, &s.btnToggleInlays, label, p.Accent, snap.ShowInlays)
-						}),
-					)
-				}
-				if showSave {
-					children = append(children,
-						layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return components.CompactButton(gtx, s.th, config.SectionWorkspace, &s.btnSave, "Save", p.Success, true)
-						}),
-					)
-				}
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
-			})
-		},
-	)
+	var buf [7]layout.Widget
+	children := buf[:0]
+	add := func(child layout.Widget) { children = append(children, child) }
+
+	if showDisk {
+		diskLabel := "changed on disk"
+		if activeTab.Deleted {
+			diskLabel = "deleted on disk"
+		}
+		add(func(gtx layout.Context) layout.Dimensions {
+			l := s.th.Label(config.SectionWorkspace, font.SemiBold, diskLabel)
+			l.Color = p.Warning
+			l.MaxLines = 1
+			return l.Layout(gtx)
+		})
+	}
+	if showSyscall {
+		add(func(gtx layout.Context) layout.Dimensions {
+			return components.Pill(gtx, s.th, config.SectionWorkspace, s.activeSyscallLabel, p.PanelBg, p.Accent)
+		})
+	}
+	if showBP {
+		bpLabel := "1 breakpoint"
+		if len(snap.Breakpoints) != 1 {
+			bpLabel = fmt.Sprintf("%d breakpoints", len(snap.Breakpoints))
+		}
+		add(func(gtx layout.Context) layout.Dimensions {
+			l := s.th.Label(config.SectionWorkspace, font.Normal, bpLabel)
+			l.Color = p.TextMuted
+			l.MaxLines = 1
+			return l.Layout(gtx)
+		})
+	}
+	if showCov {
+		add(func(gtx layout.Context) layout.Dimensions {
+			return components.CompactButtonWithIcon(gtx, s.th, config.SectionWorkspace, &s.btnClearCov, components.IconCheck, fmt.Sprintf("Clear Coverage (%d)", covCount), p.Accent, false)
+		})
+	}
+	if showInlays {
+		label := "Inlays: off"
+		if inlaysOn {
+			label = "Inlays: on"
+		}
+		add(func(gtx layout.Context) layout.Dimensions {
+			return components.CompactButton(gtx, s.th, config.SectionWorkspace, &s.btnToggleInlays, label, p.Accent, inlaysOn)
+		})
+	}
+	if showAnchors {
+		add(func(gtx layout.Context) layout.Dimensions {
+			return components.CompactButton(gtx, s.th, config.SectionWorkspace, &s.btnToggleAnchors, "@anchors", p.Accent, s.showTutorialAnchors)
+		})
+	}
+	if showSave {
+		add(func(gtx layout.Context) layout.Dimensions {
+			return components.CompactButton(gtx, s.th, config.SectionWorkspace, &s.btnSave, "Save", p.Success, true)
+		})
+	}
+
+	return layout.Inset{Top: unit.Dp(3), Bottom: unit.Dp(3), Left: unit.Dp(8), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return components.Flow(gtx, unit.Dp(8), children...)
+	})
 }

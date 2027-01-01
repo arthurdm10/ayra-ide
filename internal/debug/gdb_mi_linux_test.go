@@ -1413,6 +1413,9 @@ _start:
 	}
 	require.NotNil(t, edited, "%s after WriteSIMDLane", xmm0.Name)
 	require.True(t, edited.Changed, "expected %s Changed=true after WriteSIMDLane, got %+v", xmm0.Name, edited)
+	require.Len(t, edited.PrevBytes, len(edited.Bytes), "expected %s PrevBytes to match Bytes length", xmm0.Name)
+	assert.True(t, SIMDLaneChanged(*edited, SIMDFmtF32, 0), "expected lane 0 changed after WriteSIMDLane")
+	assert.False(t, SIMDLaneChanged(*edited, SIMDFmtF32, 1), "expected lane 1 unchanged after WriteSIMDLane")
 	editedLanes := DecodeSIMDLanes(edited.Bytes, SIMDFmtF32)
 	require.NotEmpty(t, editedLanes, "after WriteSIMDLane %s lanes", xmm0.Name)
 	require.Equal(t, "2.5", editedLanes[0], "after WriteSIMDLane %s lane 0", xmm0.Name)

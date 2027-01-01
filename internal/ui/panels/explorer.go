@@ -45,6 +45,7 @@ const (
 	explorerTabFiles explorerTab = iota
 	explorerTabOutline
 	explorerTabSearch
+	explorerTabDebug
 	explorerTabLearn
 )
 
@@ -92,6 +93,8 @@ type ExplorerPanel struct {
 	// openedSource is set when the user opened or created a source file, until the
 	// shell has shown it.
 	openedSource bool
+	// wanted is set when a tab is to be seen, until the shell has opened the sidebar.
+	wanted bool
 	// closedPrompt is set when a prompt closes, until the shell has moved the focus
 	// it held to the editor.
 	closedPrompt bool
@@ -132,12 +135,14 @@ type ExplorerPanel struct {
 	btnTemplate  widget.Clickable
 	btnCancel    widget.Clickable
 
-	// Sidebar mode switcher (Files | Outline | Search | Learn)
+	// Sidebar mode switcher (Files | Outline | Search | Debug | Learn)
 	activeTab       explorerTab
 	btnTabFiles     widget.Clickable
 	btnTabOutline   widget.Clickable
 	btnTabSearch    widget.Clickable
 	btnTabLearn     widget.Clickable
+	debugList       widget.List
+	debugBody       func(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions
 	learn           LearnPanel
 	outlineList     widget.List
 	outlineDocID    string
@@ -177,6 +182,8 @@ func (e *ExplorerPanel) activeList() *widget.List {
 		return &e.outlineList
 	case explorerTabSearch:
 		return &e.searchList
+	case explorerTabDebug:
+		return &e.debugList
 	case explorerTabLearn:
 		return &e.learn.list
 	default:
@@ -263,10 +270,14 @@ func saveRequest(title, root, rel string) filedialog.Request {
 	return req
 }
 
-// showFiles brings the Files tab forward, where a new folder shows.
-func (e *ExplorerPanel) showFiles() {
-	e.activeTab = explorerTabFiles
+// show brings tab forward, and asks the shell for the sidebar if it is closed.
+func (e *ExplorerPanel) show(tab explorerTab) {
+	e.activeTab = tab
+	e.wanted = true
 }
+
+// showFiles brings the Files tab forward, where a new folder shows.
+func (e *ExplorerPanel) showFiles() { e.show(explorerTabFiles) }
 
 // OpenRenameSymbolPrompt opens the Rename Symbol dialog prefilled with
 // the label at rune offset off of document docID. Submitting renames it across
@@ -284,7 +295,7 @@ func (e *ExplorerPanel) OpenRenameSymbolPrompt(docID string, off int, name strin
 // workspace search input, optionally seeding query.
 func (e *ExplorerPanel) OpenSearch(seed string) {
 	e.ensureInit()
-	e.activeTab = explorerTabSearch
+	e.show(explorerTabSearch)
 	e.focusSearch = true
 	if seed != "" {
 		e.searchInput.SetText(seed)
@@ -332,15 +343,7 @@ func (e *ExplorerPanel) Layout(
 	}
 	e.ensureInit()
 
-	if snap.WorkspaceRoot != e.lastRoot {
-		clear(e.collapsed)
-		e.ClosePrompt()
-		e.menu.Close()
-		e.CancelDrag()
-		e.lastRoot = snap.WorkspaceRoot
-	}
-
-	e.drainAsyncPicker()
+	e.sync(snap)
 	if e.btnTabFiles.Clicked(gtx) {
 		e.activeTab = explorerTabFiles
 	}
@@ -354,6 +357,11 @@ func (e *ExplorerPanel) Layout(
 	if e.btnTabLearn.Clicked(gtx) {
 		e.activeTab = explorerTabLearn
 	}
+	if e.activeTab == explorerTabLearn && e.learn.btnLessons.Clicked(gtx) {
+		e.learn.armed = actionNone
+		e.learn.showCatalog = true
+	}
+	focused := e.focusedLearn(snap)
 	if e.activeTab == explorerTabFiles {
 		e.updateTree(gtx, ctrl, snap)
 		e.handleToolbar(gtx, ctrl, snap)
@@ -381,19 +389,62 @@ func (e *ExplorerPanel) Layout(
 			return layout.Dimensions{Size: gtx.Constraints.Max}
 		},
 		func(gtx layout.Context) layout.Dimensions {
-			children := []layout.FlexChild{
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return e.layoutHeader(gtx, th, snap)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return components.HDivider(gtx, p.Border)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return e.layoutModeTabs(gtx, th)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return components.HDivider(gtx, p.Border)
-				}),
+			if e.activeTab == explorerTabDebug {
+				if e.debugBody != nil {
+					return e.debugBody(gtx, snap)
+				}
+				return layout.Dimensions{}
+			}
+			var children []layout.FlexChild
+			switch {
+			case focused:
+				children = []layout.FlexChild{
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return e.layoutLearnFocusHeader(gtx, th, snap)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.HDivider(gtx, p.Border)
+					}),
+				}
+			case e.activeTab == explorerTabLearn:
+				children = []layout.FlexChild{
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return e.layoutHeader(gtx, th, snap)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.HDivider(gtx, p.Border)
+					}),
+				}
+			case e.activeTab == explorerTabFiles:
+				children = []layout.FlexChild{
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return e.layoutWorkspaceHeader(gtx, th, snap)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.HDivider(gtx, p.Border)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return e.layoutModeTabs(gtx, th)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.HDivider(gtx, p.Border)
+					}),
+				}
+			default:
+				children = []layout.FlexChild{
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return e.layoutHeader(gtx, th, snap)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.HDivider(gtx, p.Border)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return e.layoutModeTabs(gtx, th)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.HDivider(gtx, p.Border)
+					}),
+				}
 			}
 
 			if e.activeTab == explorerTabOutline {
@@ -414,15 +465,6 @@ func (e *ExplorerPanel) Layout(
 				}))
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 			}
-
-			children = append(children,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return e.layoutActionBar(gtx, th, snap)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return components.HDivider(gtx, p.Border)
-				}),
-			)
 
 			if e.inlineErr != "" && !e.promptOpen() {
 				errMsg := e.inlineErr
@@ -453,6 +495,7 @@ func (e *ExplorerPanel) ensureInit() {
 	e.list.Axis = layout.Vertical
 	e.outlineList.Axis = layout.Vertical
 	e.searchList.Axis = layout.Vertical
+	e.debugList.Axis = layout.Vertical
 	e.input.SingleLine = true
 	e.input.Submit = true
 	e.searchInput.SingleLine = true
@@ -479,6 +522,20 @@ func (e *ExplorerPanel) setInputText(txt string) {
 	e.input.SetCaret(n, n)
 }
 
+// sync follows a change of the folder, then takes the result of background work.
+// The shell calls it while the sidebar is closed, when Layout does not run.
+func (e *ExplorerPanel) sync(snap app.StateSnapshot) {
+	e.ensureInit()
+	if snap.WorkspaceRoot != e.lastRoot {
+		clear(e.collapsed)
+		e.ClosePrompt()
+		e.menu.Close()
+		e.CancelDrag()
+		e.lastRoot = snap.WorkspaceRoot
+	}
+	e.drainAsyncPicker()
+}
+
 func (e *ExplorerPanel) drainAsyncPicker() {
 	e.asyncMu.Lock()
 	res := e.asyncResult
@@ -490,7 +547,7 @@ func (e *ExplorerPanel) drainAsyncPicker() {
 	}
 	if res.err != nil {
 		if !e.promptOpen() {
-			e.activeTab = explorerTabFiles // draws the error
+			e.showFiles() // draws the error
 		}
 		e.inlineErr = res.err.Error()
 		return
@@ -578,7 +635,7 @@ func (e *ExplorerPanel) createFile(ctrl *app.Controller, root string) {
 // or explains inline, when from is "", that a workspace file must be open.
 func (e *ExplorerPanel) RequestRename(ctrl *app.Controller, root, from string) {
 	if from == "" {
-		e.activeTab = explorerTabFiles
+		e.showFiles()
 		e.inlineErr = "Open a workspace file to rename."
 		return
 	}
@@ -598,7 +655,7 @@ func (e *ExplorerPanel) RequestRename(ctrl *app.Controller, root, from string) {
 // be open first.
 func (e *ExplorerPanel) Refresh(ctrl *app.Controller, snap app.StateSnapshot) {
 	if snap.WorkspaceRoot == "" {
-		e.activeTab = explorerTabFiles
+		e.showFiles()
 		e.inlineErr = "Open a folder first to refresh."
 		return
 	}
@@ -770,6 +827,41 @@ func explorerTitle(folder string) string {
 	return "Folder: " + folder
 }
 
+func (e *ExplorerPanel) focusedLearn(snap app.StateSnapshot) bool {
+	return e.activeTab == explorerTabLearn && snap.Tutorial != nil && snap.Tutorial.Active != nil && !e.learn.showCatalog
+}
+
+func (e *ExplorerPanel) layoutLearnFocusHeader(gtx layout.Context, th *uitheme.ResolvedTheme, snap app.StateSnapshot) layout.Dimensions {
+	p := th.Palette
+	counter := e.learn.lessonCounterText(snap.Tutorial)
+	return layout.Background{}.Layout(gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			return fillMinRect(gtx, p.HeaderBg)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			gtx = fullWidth(gtx)
+			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.CompactButtonWithIcon(gtx, th, config.SectionWorkspace, &e.learn.btnLessons, components.IconChevronLeft, "Lessons", p.Text, false)
+					}),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						l := th.Label(config.SectionWorkspace, font.Normal, counter)
+						l.Color = p.TextMuted
+						l.MaxLines = 1
+						return l.Layout(gtx)
+					}),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.CompactButton(gtx, th, config.SectionWorkspace, &e.btnTabFiles, "Files", p.TextMuted, false)
+					}),
+				)
+			})
+		},
+	)
+}
+
 func (e *ExplorerPanel) layoutHeader(gtx layout.Context, th *uitheme.ResolvedTheme, snap app.StateSnapshot) layout.Dimensions {
 	p := th.Palette
 	title := explorerTitle(snap.WorkspaceName)
@@ -790,34 +882,40 @@ func (e *ExplorerPanel) layoutHeader(gtx layout.Context, th *uitheme.ResolvedThe
 	)
 }
 
-func (e *ExplorerPanel) layoutActionBar(gtx layout.Context, th *uitheme.ResolvedTheme, snap app.StateSnapshot) layout.Dimensions {
+func (e *ExplorerPanel) layoutWorkspaceHeader(gtx layout.Context, th *uitheme.ResolvedTheme, snap app.StateSnapshot) layout.Dimensions {
 	p := th.Palette
+	title := explorerTitle(snap.WorkspaceName)
 	refreshAccent := p.TextMuted
 	if snap.WorkspaceRoot != "" {
 		refreshAccent = p.Text
 	}
-
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
 			return fillMinRect(gtx, p.HeaderBg)
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			gtx = fullWidth(gtx)
-			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(8), Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						button := func(btn *widget.Clickable, label string, accent color.NRGBA, active bool) layout.Widget {
-							return func(gtx layout.Context) layout.Dimensions {
-								return components.CompactButton(gtx, th, config.SectionWorkspace, btn, label, accent, active)
-							}
-						}
-						return components.Flow(gtx, 4,
-							button(&e.btnOpen, "Open Folder", p.Accent, false),
-							button(&e.btnOpenFile, "Open File", p.Accent, false),
-							func(gtx layout.Context) layout.Dimensions {
-								return components.CompactIconButton(gtx, th, config.SectionWorkspace, &e.btnNewFile, components.IconNewFile, "New File", p.Success, e.mode == explorerModeNewFile)
-							})
+						l := th.Label(config.SectionWorkspace, font.Bold, title)
+						l.Color = p.Text
+						l.MaxLines = 1
+						return l.Layout(gtx)
 					}),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(2)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.CompactIconButton(gtx, th, config.SectionWorkspace, &e.btnOpen, components.IconFolderOpen, "Open Folder", p.Accent, false)
+					}),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(1)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.CompactIconButton(gtx, th, config.SectionWorkspace, &e.btnOpenFile, components.IconFileOpen, "Open File", p.Accent, false)
+					}),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(1)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.CompactIconButton(gtx, th, config.SectionWorkspace, &e.btnNewFile, components.IconNewFile, "New File", p.Success, e.mode == explorerModeNewFile)
+					}),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(1)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return components.CompactIconButton(gtx, th, config.SectionWorkspace, &e.btnRefresh, components.IconRefresh, "Refresh", refreshAccent, false)
 					}),

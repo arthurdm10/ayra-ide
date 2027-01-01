@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"fmt"
@@ -85,7 +86,7 @@ func (c *Controller) ToggleInspectorZebra() {
 // ToggleDisassemblyFlavor flips the active disassembly syntax between "intel"
 // and "att". When a debug session is active, it asks the engine to switch live.
 // While idle, or debugging an opened binary, it also reloads the static listing
-// in the new syntax: that listing is then what the Disasm tab shows.
+// in the new syntax: that listing is then what the Disassembly tab shows.
 func (c *Controller) ToggleDisassemblyFlavor() {
 	c.mu.Lock()
 	cur := c.disasmFlavor
@@ -985,7 +986,7 @@ func (c *Controller) SetNextInstructionAtLine(docID string, line0 int) {
 	}
 	if targetAddr == 0 {
 		c.mu.Unlock()
-		c.AppendLog("[debug] no disassembled instruction for cursor line in this file; use |→ in the Disasm tab")
+		c.AppendLog("[debug] no disassembled instruction for cursor line in this file; use |→ in the Disassembly tab")
 		return
 	}
 	dbg := c.dbg
@@ -1321,7 +1322,8 @@ func cloneDebugSnapshot(in debug.Snapshot) debug.Snapshot {
 	if len(in.SIMD) > 0 {
 		out.SIMD = make([]debug.SIMDRegister, len(in.SIMD))
 		for i, sr := range in.SIMD {
-			sr.Bytes = slices.Clone(sr.Bytes)
+			sr.Bytes = bytes.Clone(sr.Bytes)
+			sr.PrevBytes = bytes.Clone(sr.PrevBytes)
 			out.SIMD[i] = sr
 		}
 	}

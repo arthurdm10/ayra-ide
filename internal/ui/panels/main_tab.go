@@ -19,33 +19,10 @@ import (
 // document can have it: a path never holds a NUL.
 const disasmTabID = "\x00disassembly"
 
-// moveDisasm moves the disassembly panel to the main panel, or back to the
-// inspector, and focuses it there. Its widgets exist once, so this must run
-// before the frame is laid out.
-func (s *Shell) moveDisasm(gtx layout.Context, toMain bool) {
-	s.placeDisasm(toMain)
-	tag := s.disasmTag()
-	if s.cfg.active {
-		tag = &s.cfg.tag
-	}
-	s.focusDisasm(gtx, tag)
-}
-
-func (s *Shell) placeDisasm(toMain bool) {
-	s.disasmMain = toMain
-	if !toMain {
-		s.disasmFront = false
-	} else if s.activeInspectorTab == inspectorTabDisasm {
-		s.activeInspectorTab = inspectorTabStack
-	}
-}
-
-// showDisasm makes the disassembly visible where it is, without moving focus.
+// showDisasm opens the Disassembly tab, or brings it to the front, without moving
+// focus.
 func (s *Shell) showDisasm() {
-	if !s.disasmMain {
-		s.activeInspectorTab = inspectorTabDisasm
-		return
-	}
+	s.disasmOpen = true
 	s.tabBar.Reveal(disasmTabID)
 	if s.disasmFront {
 		return
@@ -58,6 +35,16 @@ func (s *Shell) showDisasm() {
 	}
 	s.clearHover()
 	s.sigHelpActive = false
+}
+
+// closeDisasm closes the Disassembly tab. An opened binary stays loaded. Focus
+// goes to the source when the disassembly was in front of it.
+func (s *Shell) closeDisasm() {
+	s.disasmOpen = false
+	if s.disasmFront {
+		s.lastPanel = panelEditor
+		s.showSource()
+	}
 }
 
 // lessonStep identifies the lesson step on display.
@@ -77,10 +64,11 @@ func (s *Shell) showSource() {
 	}
 }
 
-// syncMainTab brings the source to the front when the user navigated to a place
+// syncMainTab brings the disassembly to the front when the user opened a binary,
+// wherever from. It brings the source there when the user navigated to a place
 // in it, opened the solution of a lesson, or reached a lesson step about it. The
 // active source tab says none of these: a debug stop in another file changes it
-// too. A step about the disassembly moves that to the main panel, in front.
+// too. A step about the disassembly brings that to the front.
 func (s *Shell) syncMainTab(snap app.StateSnapshot) {
 	defer func() { s.explorer.learn.sourceHidden = s.disasmFront }()
 	if snap.Reveal.Seq != s.seenReveal {
@@ -90,6 +78,10 @@ func (s *Shell) syncMainTab(snap app.StateSnapshot) {
 	if learn := &s.explorer.learn; learn.openedSource {
 		learn.openedSource = false
 		s.showSource()
+	}
+	if snap.Analysis.OpenSeq != s.seenOpen {
+		s.seenOpen = snap.Analysis.OpenSeq
+		s.showDisasm()
 	}
 	if snap.Tutorial == nil || snap.Tutorial.Active == nil {
 		s.seenStep = lessonStep{}
@@ -111,21 +103,20 @@ func (s *Shell) syncMainTab(snap app.StateSnapshot) {
 		case "editor":
 			s.showSource()
 		case "disasm":
-			s.placeDisasm(true)
 			s.showDisasm()
 		}
 	}
 }
 
 // cycleTab selects the tab step places from the one shown. The disassembly,
-// while it is in the main panel, comes after the source tabs.
+// while its tab is open, comes after the source tabs.
 func (s *Shell) cycleTab(gtx layout.Context, snap app.StateSnapshot, step int) bool {
 	n := len(snap.Tabs)
 	cur := slices.IndexFunc(snap.Tabs, func(t app.TabSummary) bool { return t.ID == s.loadedTabID })
 	if s.disasmFront {
 		cur = n
 	}
-	if s.disasmMain {
+	if s.disasmOpen {
 		n++
 	}
 	next := ((cur+step)%n + n) % n
@@ -141,7 +132,7 @@ func (s *Shell) cycleTab(gtx layout.Context, snap app.StateSnapshot, step int) b
 // focusDisasm shows the disassembly and focuses tag, one of its targets.
 func (s *Shell) focusDisasm(gtx layout.Context, tag event.Tag) {
 	s.showDisasm()
-	s.lastPanel = s.disasmPanel()
+	s.lastPanel = panelEditor
 	gtx.Execute(key.FocusCmd{Tag: tag})
 	gtx.Execute(op.InvalidateCmd{})
 }
@@ -151,43 +142,20 @@ func (s *Shell) focusDisasm(gtx layout.Context, tag event.Tag) {
 type disasmContent struct{ visible, static, graph bool }
 
 func (s *Shell) disasmContent(snap app.StateSnapshot) disasmContent {
-	return disasmContent{s.disasmVisible(), staticDisasmShown(snap), s.cfg.active}
+	return disasmContent{s.disasmFront, staticDisasmShown(snap), s.cfg.active}
 }
 
 // keepDisasmFocus returns the focus to the disassembly when the graph or field
 // that held it is no longer drawn, as Gio then leaves nothing focused. A graph
-// that comes back in the main panel takes the focus from the panel itself.
+// that comes back takes the focus from the panel itself, but only then: Tab goes from
+// the graph to the panel.
 func (s *Shell) keepDisasmFocus(gtx layout.Context, snap app.StateSnapshot) {
-	if !s.disasmVisible() || s.lastPanel != s.disasmPanel() || s.modalOpen(snap) {
+	if !s.disasmFront || s.lastPanel != panelEditor || s.modalOpen(snap) {
 		return
 	}
-	if gtx.Focused(nil) || (s.disasmFront && s.cfg.active && gtx.Focused(&s.mainFocus)) {
-		s.focusPanel(gtx, s.disasmPanel())
+	if gtx.Focused(nil) || (s.cfg.active && !s.disasmShown.graph && gtx.Focused(&s.mainFocus)) {
+		s.focusPanel(gtx, panelEditor)
 	}
-}
-
-// disasmTag is the focus target of the disassembly panel itself. The inspector
-// keeps its own while the panel is in the main panel.
-func (s *Shell) disasmTag() event.Tag {
-	if s.disasmMain {
-		return &s.mainFocus
-	}
-	return &s.subFocus
-}
-
-// disasmPanel is the panel the disassembly is part of.
-func (s *Shell) disasmPanel() panelID {
-	if s.disasmMain {
-		return panelEditor
-	}
-	return panelInspector
-}
-
-func (s *Shell) disasmVisible() bool {
-	if s.disasmMain {
-		return s.disasmFront
-	}
-	return s.activeInspectorTab == inspectorTabDisasm
 }
 
 // disasmScrollList is the list that panel scroll keys move.
@@ -204,15 +172,15 @@ func (s *Shell) applyStripAction(gtx layout.Context) {
 	switch s.stripAction {
 	case components.TabSelect:
 		s.showDisasm()
-		s.focusPanel(gtx, s.disasmPanel())
+		s.focusPanel(gtx, panelEditor)
 	case components.TabClose:
-		s.moveDisasm(gtx, false)
+		s.closeDisasm()
 	}
 	s.stripAction = components.TabNone
 }
 
 // layoutTabStrip draws the source tabs, followed by the Disassembly tab while it
-// is in the main panel. It returns the state after any click.
+// is open. It returns the state after any click.
 func (s *Shell) layoutTabStrip(gtx layout.Context, snap app.StateSnapshot) (layout.Dimensions, app.StateSnapshot) {
 	items := make([]components.TabItem, len(snap.Tabs), len(snap.Tabs)+1)
 	for i, tab := range snap.Tabs {
@@ -224,7 +192,7 @@ func (s *Shell) layoutTabStrip(gtx layout.Context, snap app.StateSnapshot) (layo
 			IsEntry: tab.IsEntry,
 		}
 	}
-	if s.disasmMain {
+	if s.disasmOpen {
 		items = append(items, components.TabItem{ID: disasmTabID, Title: "Disassembly", Active: s.disasmFront})
 	}
 
@@ -249,12 +217,10 @@ func (s *Shell) layoutTabStrip(gtx layout.Context, snap app.StateSnapshot) (layo
 	return dims, snap
 }
 
-// layoutMainDisasm draws the disassembly in the editor's place, under the tabs.
+// layoutMainDisasm draws the disassembly in the editor's place, with Copy
+// merged onto the tab strip row.
 func (s *Shell) layoutMainDisasm(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
 	p := s.th.Palette
-	divider := layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return components.HDivider(gtx, p.Border)
-	})
 	button := func(btn *widget.Clickable, label string) layout.FlexChild {
 		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -265,21 +231,32 @@ func (s *Shell) layoutMainDisasm(gtx layout.Context, snap app.StateSnapshot) lay
 	components.FillRect(gtx, p.PanelBg)
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			var dims layout.Dimensions
-			dims, snap = s.layoutTabStrip(gtx, snap)
-			return dims
+			return layout.Background{}.Layout(gtx,
+				func(gtx layout.Context) layout.Dimensions {
+					return fillMinRect(gtx, p.HeaderBg)
+				},
+				func(gtx layout.Context) layout.Dimensions {
+					gtx = fullWidth(gtx)
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							var dims layout.Dimensions
+							dims, snap = s.layoutTabStrip(gtx, snap)
+							return dims
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return layout.Inset{Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+									button(&s.btnDisasmCopy, "Copy"),
+								)
+							})
+						}),
+					)
+				},
+			)
 		}),
-		divider,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(1, flexSpacer),
-					button(&s.btnDisasmCopy, "Copy"),
-					button(&s.btnDisasmPlace, "Dock"),
-				)
-			})
+			return components.HDivider(gtx, p.Border)
 		}),
-		divider,
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			s.layoutDisasm(gtx, snap)
 			return layout.Dimensions{Size: gtx.Constraints.Max}

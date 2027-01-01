@@ -98,7 +98,7 @@ func (g *DiagnosticGutter) Priority() int { return 250 }
 
 // Width returns the horizontal gutter width; the Gio metric applies the UI scale.
 func (g *DiagnosticGutter) Width(_ layout.Context, _ *text.Shaper, _ text.Parameters, _ int) unit.Dp {
-	return unit.Dp(14)
+	return unit.Dp(11)
 }
 
 // HandleClick always returns false because diagnostic markers are informational.

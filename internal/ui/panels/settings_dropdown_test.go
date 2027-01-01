@@ -208,3 +208,19 @@ func TestThemeDropdownShowsNames(t *testing.T) {
 	got = m.currentTheme("gone").Label
 	assert.Equal(t, "gone", got, "label of an unlisted theme = %q, want its id", got)
 }
+
+// chooseAssembler picks the toolbar's assembler n rows below the current one.
+func chooseAssembler(s *Shell, router *input.Router, frame func(), n int) {
+	press := func(name key.Name) {
+		router.Queue(key.Event{Name: name, State: key.Press}, key.Event{Name: name, State: key.Release})
+		frame()
+	}
+	s.asmMenu.Open()
+	frame()
+	frame()
+	for range n {
+		press(key.NameDownArrow)
+	}
+	press(key.NameReturn)
+	frame()
+}

@@ -13,6 +13,7 @@ import (
 	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 	"github.com/arthurdm10/ayra-ide/internal/workspace"
 
+	"gioui.org/f32"
 	"gioui.org/font"
 	"gioui.org/gesture"
 	"gioui.org/io/pointer"
@@ -295,8 +296,12 @@ func (s *Shell) paintFoldLabel(gtx layout.Context, snap app.StateSnapshot, size 
 	}
 	parts := []layout.FlexChild{s.foldText(text, p.TextMuted)}
 	if snap.ActiveTabID == s.loadedTabID {
-		if i, _ := slices.BinarySearch(snap.Breakpoints, f.First+1); i < len(snap.Breakpoints) && snap.Breakpoints[i] <= f.Last+1 {
-			parts = append(parts, s.foldText(" ●", p.BreakpointDot))
+		if mark := foldedBreakpoints(snap, f.First+1, f.Last+1); mark != app.NoBreakpoint {
+			parts = append(parts, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				size := image.Pt(gtx.Dp(18), gtx.Sp(s.th.Section(config.SectionEditor).LineHeight))
+				paintBreakpoint(gtx, f32.Pt(float32(size.X-gtx.Dp(6)), float32(size.Y)/2), mark, false, s.th.Palette)
+				return layout.Dimensions{Size: size}
+			}))
 		}
 	}
 	switch s.diagGutter.worstIn(f.First, f.Last) {
@@ -313,6 +318,20 @@ func (s *Shell) paintFoldLabel(gtx layout.Context, snap app.StateSnapshot, size 
 	defer clip.Rect{Max: dims.Size}.Push(gtx.Ops).Pop()
 	pointer.CursorPointer.Add(gtx.Ops)
 	l.click.Add(gtx.Ops)
+}
+
+// foldedBreakpoints returns the mark for the breakpoints on the 1-based lines first
+// to last: disabled when all of them are.
+func foldedBreakpoints(snap app.StateSnapshot, first, last int) app.BreakpointMark {
+	mark := app.NoBreakpoint
+	i, _ := slices.BinarySearch(snap.Breakpoints, first)
+	for ; i < len(snap.Breakpoints) && snap.Breakpoints[i] <= last; i++ {
+		if !snap.BreakpointOpts[snap.Breakpoints[i]].Disabled {
+			return app.PlainBreakpoint
+		}
+		mark = app.DisabledBreakpoint
+	}
+	return mark
 }
 
 // foldText lays out one part of a fold label.

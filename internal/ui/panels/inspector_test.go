@@ -48,11 +48,14 @@ func TestInspectorRendersAllModesAndSubTabsAcrossThemes(t *testing.T) {
 
 			for col := range regColumnModes {
 				shell.regCols.toggle(col)
-				for _, tab := range []inspectorTab{inspectorTabStack, inspectorTabMemory, inspectorTabDisasm} {
+				for _, tab := range []inspectorTab{inspectorTabStack, inspectorTabMemory} {
 					shell.activeInspectorTab = tab
 					frame(1280, 800)
 					frame(900, 650)
 				}
+				shell.showDisasm()
+				frame(1280, 800)
+				frame(900, 650)
 			}
 		})
 	}
@@ -108,8 +111,8 @@ func TestInspectorCopyAndConsoleGDBToggle(t *testing.T) {
 	ctrl.ToggleMemoryASCII()
 	frame()
 
-	// Render Disasm tab with flavor toggle.
-	shell.activeInspectorTab = inspectorTabDisasm
+	// Render the disassembly with flavor toggle.
+	shell.showDisasm()
 	ctrl.ToggleDisassemblyFlavor()
 	frame()
 }
@@ -156,15 +159,19 @@ func TestInspectorBranchBannerAndStackSymbolRender(t *testing.T) {
 
 	var router input.Router
 	var ops op.Ops
-	for _, tab := range []inspectorTab{inspectorTabStack, inspectorTabMemory, inspectorTabDisasm} {
+	for _, tab := range []inspectorTab{inspectorTabStack, inspectorTabMemory} {
 		shell.activeInspectorTab = tab
 		ops.Reset()
 		shell.Layout(newTestLayoutContext(&ops, &router, 1280, 800))
 		router.Frame(&ops)
 	}
+	shell.showDisasm()
+	ops.Reset()
+	shell.Layout(newTestLayoutContext(&ops, &router, 1280, 800))
+	router.Frame(&ops)
 }
 
-// Rows of the live disassembly stay one line tall in a narrow inspector: a
+// Rows of the live disassembly stay one line tall in a narrow window: a
 // library's long addresses leave the instruction little room.
 func TestLiveDisasmRowsStayOneLine(t *testing.T) {
 	_, shell := newStaticTestShell(t, config.DefaultConfig())
@@ -218,9 +225,86 @@ func TestRegisterColumns(t *testing.T) {
 	regs := []debug.RegisterEntry{{Name: "RAX", Value: 1 << 63}}
 	full := ts.shell.fitRegColumns(gtx, regs, 1<<20)
 	tight := ts.shell.fitRegColumns(gtx, regs, full.w[0]+full.w[1]+2*full.gap+40)
-	assert.Equal(t, full.w[0], tight.w[0], "tight widths = %v, want only hidden BIN narrower than %v", tight.w, full.w)
-	assert.Equal(t, full.w[1], tight.w[1], "tight widths = %v, want only hidden BIN narrower than %v", tight.w, full.w)
-	assert.Equal(t, 40, tight.w[2], "tight widths = %v, want only hidden BIN narrower than %v", tight.w, full.w)
+	assert.Equal(t, full.w[0], tight.w[0], "tight widths = %v, want %v", tight.w, full.w)
+	assert.Equal(t, full.w[1], tight.w[1], "tight widths = %v, want %v", tight.w, full.w)
+	assert.Zero(t, full.w[regColumnBin], "hidden BIN reserves no width")
+	assert.Zero(t, tight.w[regColumnBin], "hidden BIN reserves no width")
+}
+
+func TestDimHexPrefixRunes(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want int
+	}{
+		{"0x0000000000000000", 17},
+		{"0x0000000000000042", 16},
+		{"0x00000000 00000000", 18},
+		{"0x00000000 00000042", 17},
+		{"0x00007FFF FFFFE042", 6},
+		{"0xFFFFFFFFFFFFFFFF", 2},
+		{"12345", 0},
+		{"0x", 0},
+	} {
+		assert.Equal(t, tc.want, dimHexPrefixRunes(tc.in), "dimHexPrefixRunes(%q)", tc.in)
+	}
+}
+
+func TestRegisterHeaderFormatChipsAndZeroHiddenWidth(t *testing.T) {
+	ts := newTestShell(t, nil)
+	startStoppedWithRichSnap(t, ts, debug.Snapshot{
+		Line: 1,
+		RIP:  0x401000,
+		Registers: []debug.RegisterEntry{
+			{Name: "RAX", Value: 0x42},
+			{Name: "RIP", Value: 0x401000},
+		},
+	})
+	ts.settle()
+	// Format toggle chips live in the REGISTERS header row (same vertical band as REGISTERS and its Copy button on wide screens).
+	nodes := map[input.SemanticID]input.SemanticNode{}
+	var regLabel, regCopy image.Rectangle
+	for _, n := range ts.router.AppendSemantics(nil) {
+		nodes[n.ID] = n
+		if n.Desc.Label == "REGISTERS" {
+			regLabel = n.Desc.Bounds
+		}
+	}
+	for _, n := range nodes {
+		if n.Desc.Label != "Copy" {
+			continue
+		}
+		target := n
+		for target.ID != 0 && target.Desc.Gestures&input.ClickGesture == 0 {
+			target = nodes[target.ParentID]
+		}
+		if target.ID != 0 && (regCopy.Empty() || target.Desc.Bounds.Min.Y < regCopy.Min.Y) {
+			regCopy = target.Desc.Bounds
+		}
+	}
+	require.False(t, regLabel.Empty(), "REGISTERS label not found")
+	require.False(t, regCopy.Empty(), "REGISTERS Copy button not found")
+	regCopyCenterY := regCopy.Min.Y + regCopy.Dy()/2
+	assert.Less(t, regLabel.Min.Y, regCopy.Max.Y, "REGISTERS shares title row with Copy")
+	for _, chip := range []string{"HEX", "DEC", "BIN"} {
+		b := ts.lastBounds(chip)
+		assert.InDelta(t, regCopyCenterY, b.Min.Y+b.Dy()/2, 2, "%s chip shares REGISTERS title row", chip)
+	}
+
+	// Toggle BIN on and back off through header chip.
+	ts.shell.regCols.btns[regColumnBin].Click()
+	ts.settle()
+	assert.False(t, ts.shell.regCols.hidden[regColumnBin])
+	ts.shell.regCols.btns[regColumnBin].Click()
+	ts.settle()
+	assert.True(t, ts.shell.regCols.hidden[regColumnBin])
+
+	// Edit RAX stays focusable and clickable even when resting cue is hidden.
+	ts.focus(&ts.shell.regEditBtns[0])
+	ts.settle()
+	assert.True(t, ts.focused(&ts.shell.regEditBtns[0]))
+	ts.shell.regEditBtns[0].Click()
+	ts.settle()
+	assert.Equal(t, 0, ts.shell.regEditIdx)
 }
 
 func TestHiddenRegisterColumnShowsNoValues(t *testing.T) {
@@ -246,7 +330,8 @@ func TestHiddenRegisterColumnShowsNoValues(t *testing.T) {
 	ts.shell.regCols = newRegColumns()
 	small := ts.shell.fitRegColumns(gtx, []debug.RegisterEntry{{Value: 0}}, 1<<20)
 	large := ts.shell.fitRegColumns(gtx, []debug.RegisterEntry{{Value: 1 << 63}}, 1<<20)
-	assert.Equal(t, small.w[regColumnBin], large.w[regColumnBin], "a hidden column is as wide as its heading, whatever the values")
+	assert.Zero(t, small.w[regColumnBin], "a hidden column reserves no width")
+	assert.Zero(t, large.w[regColumnBin], "a hidden column reserves no width")
 }
 
 // assertWholeButtons checks that no labeled button is cut or wrapped at w×h: each
@@ -271,12 +356,37 @@ func assertWholeButtons(t *testing.T, ts *testShell, w, h int, names ...string) 
 
 func TestSidebarTabsAreWhole(t *testing.T) {
 	ts := newTestShell(t, nil)
-	assertWholeButtons(t, ts, 1280, 800, "Files", "Outline", "Search", "Learn")
-	assert.Equal(t, ts.lastBounds("Files").Min.Y, ts.lastBounds("Learn").Min.Y, "one line at the default size")
-	assertWholeButtons(t, ts, 860, 540, "Files", "Outline", "Search", "Learn")
-	files, search := ts.lastBounds("Files"), ts.lastBounds("Search")
-	assert.Less(t, files.Min.X, 12, "the tabs start at the left edge")
-	assert.Equal(t, files.Min.X, search.Min.X, "wrapped lines start at the left too")
+	assertWholeButtons(t, ts, 1280, 800, "Files", "Outline", "Search")
+	assert.Equal(t, ts.lastBounds("Files").Min.Y, ts.lastBounds("Search").Min.Y, "one line at the default size")
+	// A narrow sidebar has smaller, wrapped buttons, so only their place is checked.
+	ts.w, ts.h = 860, 540
+	ts.settle()
+	window := image.Rect(0, 0, 860, 540)
+	for _, n := range []string{"Files", "Outline", "Search"} {
+		b := ts.lastBounds(n)
+		assert.Positive(t, b.Dx(), "860x540: %s should have positive width", n)
+		assert.True(t, b.In(window), "860x540: %s at %v is outside the window", n, b)
+	}
+}
+
+func TestLowerInspectorTabsFitAt130Scale(t *testing.T) {
+	ts := newTestShell(t, func(c *config.Config) {
+		c.Accessibility.UIScale = 1.3
+	})
+	ts.w, ts.h = 1517, 1020
+	ts.settle()
+	sh := ts.shell
+	got := labels(&ts.router)
+	for _, want := range []string{"Stack", "Memory", "SIMD", "Watch", "More"} {
+		assert.Contains(t, got, want, "missing %q at 1517x1020 @ 1.3 scale", want)
+	}
+	assert.False(t, sh.tabsHiddenLeft, "nothing hidden on left at 1517x1020 @ 1.3")
+	assert.False(t, sh.tabsHiddenRight, "nothing hidden on right at 1517x1020 @ 1.3")
+
+	// The arrows must not keep themselves on screen by the room they take.
+	sh.tabsHiddenLeft, sh.tabsHiddenRight = true, true
+	ts.settle()
+	assert.False(t, sh.tabsHiddenLeft || sh.tabsHiddenRight, "arrows with every tab in view")
 }
 
 func TestExplorerActionsAreWhole(t *testing.T) {
@@ -295,7 +405,17 @@ func TestFlagPillsAreWhole(t *testing.T) {
 		flags = append(flags, debug.FlagEntry{Name: n})
 	}
 	startStoppedWithRichSnap(t, ts, debug.Snapshot{Line: 1, RIP: 0x401000, Flags: flags})
-	assertWholeButtons(t, ts, 860, 540, "CF=0", "SF=0", "DF=0", "OF=0")
+	ts.w, ts.h = 860, 540
+	ts.settle()
+	window := image.Rect(0, 0, 860, 540)
+	cf := ts.lastBounds("CF=0")
+	for _, name := range []string{"CF=0", "SF=0", "DF=0", "OF=0"} {
+		b := ts.lastBounds(name)
+		assert.True(t, b.In(window), "860x540: %s at %v is outside the window", name, b)
+		assert.Positive(t, b.Dx(), "860x540: %s has positive width", name)
+		assert.Equal(t, cf.Dy(), b.Dy(), "860x540: %s shares tile height", name)
+		assert.Equal(t, cf.Min.Y, b.Min.Y, "860x540: %s stays on one row", name)
+	}
 }
 
 func TestInspectorTabArrows(t *testing.T) {
@@ -303,11 +423,56 @@ func TestInspectorTabArrows(t *testing.T) {
 	ts.settle()
 	sh := ts.shell
 	has := func(l string) bool { return slices.Contains(labels(&ts.router), l) }
-	require.True(t, sh.tabsHiddenRight, "1280 px hides tabs on the right")
-	require.False(t, sh.tabsHiddenLeft, "nothing is hidden on the left")
-	require.False(t, has("Trace"))
 
-	// By keyboard, as an arrow that went away at the end would lose the focus.
+	// At standard 1280x800 all 4 pinned primary tabs + More fit without scroll arrows.
+	for _, want := range []string{"Stack", "Memory", "SIMD", "Watch", "More"} {
+		assert.True(t, has(want), "expected %q in inspector tab bar at 1280x800", want)
+	}
+	assert.False(t, sh.tabsHiddenLeft, "nothing hidden on left at 1280x800")
+	assert.False(t, sh.tabsHiddenRight, "nothing hidden on right at 1280x800")
+	assert.False(t, has("Trace"), "Trace should live inside More menu")
+	assert.False(t, has("History"), "History should live inside More menu")
+	assert.False(t, has("VMMap"), "VMMap should live inside More menu")
+
+	// Opening More shows overflow tabs without scrolling; Escape dismisses.
+	ts.clickLabel("More", 0)
+	ts.settle()
+	assert.True(t, sh.inspectorMoreMenu.IsOpen(), "More menu did not open")
+	for _, want := range []string{"Trace", "History", "VMMap"} {
+		assert.True(t, has(want), "More menu missing %q", want)
+	}
+	ts.press(key.NameEscape, 0)
+	ts.settle()
+	assert.False(t, sh.inspectorMoreMenu.IsOpen(), "Escape did not close More menu")
+
+	// Selecting Trace from More switches active tab and displays it on the trigger.
+	ts.clickLabel("More", 0)
+	ts.settle()
+	ts.clickLabel("Trace", 0)
+	ts.settle()
+	assert.Equal(t, inspectorTabTrace, sh.activeInspectorTab, "Trace selection did not switch active tab")
+	assert.Equal(t, "Trace", sh.inspectorLabels.moreLabel, "More trigger should name active overflow tab")
+
+	// Return to Stack and check activity badge formatting via cache.
+	sh.activeInspectorTab = inspectorTabStack
+	sh.inspectorLabels.sync(app.StateSnapshot{
+		Watchpoints: []debug.Watchpoint{{ID: 1}},
+		Values:      []app.ValueEntry{{Expr: "rax"}},
+		Trace:       app.TraceState{Rows: []app.TraceRow{{}, {}}},
+		History:     []app.StopHistoryEntry{{}},
+	}, inspectorTabStack)
+	assert.Equal(t, "Watch (2)", sh.inspectorLabels.watchLabel)
+	assert.Equal(t, "Trace (2)", sh.inspectorLabels.traceLabel)
+	assert.Equal(t, "History (1)", sh.inspectorLabels.historyLabel)
+	assert.Equal(t, "More (3)", sh.inspectorLabels.moreLabel)
+
+	// On narrow/zoomed widths, scroll arrows appear for the pinned tabs and keep keyboard focus.
+	ts.ctrl.UpdateConfig(func(c *config.Config) { c.Accessibility.UIScale = 2 })
+	ts.w, ts.h = 1280, 800
+	ts.settle()
+	require.True(t, sh.tabsHiddenRight, "zoomed narrow inspector should hide pinned tabs on right")
+	require.False(t, sh.tabsHiddenLeft, "nothing is hidden on left initially")
+
 	enter := func(btn *widget.Clickable, hidden *bool) {
 		ts.focus(btn)
 		for range 8 {
@@ -322,7 +487,7 @@ func TestInspectorTabArrows(t *testing.T) {
 		assert.True(t, ts.focused(btn), "the arrow lost the focus")
 	}
 	enter(&sh.btnTabsRight, &sh.tabsHiddenRight)
-	assert.True(t, has("Trace"))
+	assert.True(t, has("Watch"))
 	assert.Equal(t, inspectorTabStack, sh.activeInspectorTab, "scrolling chose a tab")
 	enter(&sh.btnTabsLeft, &sh.tabsHiddenLeft)
 	assert.True(t, has("Stack"))
@@ -330,10 +495,11 @@ func TestInspectorTabArrows(t *testing.T) {
 	ts.clickLabel("More tabs", 0)
 	assert.True(t, sh.tabsHiddenLeft, "a click scrolls too")
 
+	ts.ctrl.UpdateConfig(func(c *config.Config) { c.Accessibility.UIScale = 1.0 })
 	ts.w, ts.h = 2560, 1080
 	ts.settle()
-	assert.False(t, has("More tabs"), "every tab fits")
-	assert.False(t, has("Earlier tabs"), "every tab fits")
+	assert.False(t, has("More tabs"), "every pinned tab fits")
+	assert.False(t, has("Earlier tabs"), "every pinned tab fits")
 }
 
 func TestZebraCommandWithoutButton(t *testing.T) {

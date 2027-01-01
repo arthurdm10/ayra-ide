@@ -1,17 +1,21 @@
 # Binary analysis
 
-While no debug session is active, the **Disasm** inspector tab shows a static disassembly made with `objdump` (binutils). Listing a file only reads it: nothing is run until you choose [Debug Binary](#debug-binary) and agree. During a session of your source the tab shows the live GDB window instead.
+While no debug session is active, the **Disassembly** tab shows a static disassembly made with `objdump` (binutils). Listing a file only reads it: nothing is run until you choose [Debug Binary](#debug-binary) and agree. During a session of your source the tab shows the live GDB window instead.
 
-## In the main panel
+## The Disassembly tab
 
-**Open in main**, beside the inspector's **Copy** button while the Disasm tab is shown, moves the whole panel to a **Disassembly** tab after your source tabs. Stack, Memory and the other inspector tabs stay beside it. **Dock**, the tab's close icon and `Ctrl+W` move it back; none of them closes the binary or a file. `Move Disassembly to/from Main Panel` (`view.toggleDisasmMain`) does the same from the Command Palette. Every session starts with the panel in the inspector.
+The tab comes after your source tabs. The **Binary** icon on the left Activity Rail or `Ctrl+Alt+D` opens it, and so does opening a binary or a command that shows something in it, such as **Show Control-Flow Graph**. Its close icon and `Ctrl+W` close it and keep the binary open. **Copy** is at the end of the tab strip.
 
-Selecting a source tab, opening a file, following a definition or reaching a [lesson](tutorials.md) step about the editor in the Learn tab brings the source to the front and leaves the Disassembly tab open. A debugger stop does not. See [shortcuts.md](shortcuts.md#disassembly-in-the-main-panel) for the keys.
+Instructions of x86 files have the [syntax colors](theming.md#syntax-x86-64) of the theme, in the listing and in the graph. The current instruction of a debug session is plain, so that it stays readable on its highlight.
+
+While browsing a static binary with no debug session active, the right-hand dock switches to **Binary Context** (**Overview**, **Symbols**, and **XREFs**) instead of showing zeroed registers. Click **CPU Inspector** (or use a CPU panel shortcut) to switch back, and **Binary Context** to return. Starting a debug session automatically restores the CPU Inspector.
+
+Selecting a source tab, opening a file, following a definition or reaching a [lesson](tutorials.md) step about the editor in the Learn tab brings the source to the front and leaves the Disassembly tab open. A debugger stop does not. See [shortcuts.md](shortcuts.md#in-the-disassembly-tab) for the keys.
 
 ## What is listed
 
 * **Your build:** every successful build is listed, in the syntax of the source until you choose a **Flavor**, which then applies to every listing.
-* **An opened binary:** any ELF file, in Intel syntax by default. Click **Open Binary…** in the Disasm tab (or run it from the Command Palette) and choose it in the system's file dialog, pick it in the file tree, or start with `ayra-ide /bin/ls`. It stays listed, whatever you build, until the close icon or **Close Binary**. The button is hidden while a binary is open; close it to open another that way. See [Choosing files and folders](configuration.md#choosing-files-and-folders) for what the dialog needs.
+* **An opened binary:** any ELF file, in Intel syntax by default. Click **Open Binary…** in the Disassembly tab (or run it from the Command Palette) and choose it in the system's file dialog, pick it in the file tree, or start with `ayra-ide /bin/ls`. It stays listed, whatever you build, until the close icon or **Close Binary**. The button is hidden while a binary is open; close it to open another that way. See [Choosing files and folders](configuration.md#choosing-files-and-folders) for what the dialog needs.
 
 A row shows the address, the instruction, the symbol an operand refers to and the opcode bytes, with a label on its own line above the instruction it names. Click a row to select it (`›`); `→` at its end follows it. The **Flavor** button switches between Intel and AT&T. **Copy Inspector Panel as Text** copies up to 10,000 instructions around the selection, or around the first visible row when nothing is selected.
 
@@ -19,7 +23,7 @@ Scripts can get the same listing with [`--disasm`](headless.md#--disasm-file).
 
 ## Overview, Symbols and Strings
 
-The strip under the header switches what the panel shows: **Listing · Graph · Overview · Symbols · Strings · References · Search** (it scrolls when the inspector is narrow). It is there without a debug session and while you debug the opened binary, and any navigation (a click in these views, `Ctrl+G`, **Back**) returns to the listing, except that the [Graph](#control-flow-graph) view stays and follows.
+The strip in the header switches what the panel shows: **Listing · Graph · Overview · Symbols · Strings · References · Search** (inlined onto the file/action row on wide panes, and wrapped onto a scrollable row in narrow ones). It is there without a debug session and while you debug the opened binary, and any navigation (a click in these views, `Ctrl+G`, **Back**) returns to the listing, except that the [Graph](#control-flow-graph) view stays and follows.
 
 **Overview** lists the type, architecture, entry point, linkage, interpreter, build ID, symbol table, needed libraries and four mitigations:
 
@@ -68,15 +72,15 @@ The **Graph** view, or **Show Control-Flow Graph** (Command Palette, `binary.gra
 
 | Mark | Means |
 | --- | --- |
-| `taken` | the edge followed when the conditional jump at the end of the block is taken |
-| `next` | the edge followed when execution falls through |
-| `loop`, on a thicker edge | an edge back to an earlier block |
-| no word | an unconditional jump forward |
+| `taken` (solid success edge, bordered pill) | the edge followed when the conditional jump at the end of the block is taken |
+| `next` (dashed muted edge, bordered pill) | the edge followed when execution falls through |
+| `loop` (thick solid warning edge, bordered pill) | an edge back to an earlier block |
+| no word (thin solid muted edge) | an unconditional jump forward |
 | `›`, thicker border | the selected instruction and its block |
 | `via indirect jump` | a block that no edge reaches |
 | last line of a block | why control leaves the graph there: `returns`, `exits the program`, `continues in <name>` (another function, also reached through the PLT or a named GOT slot), and so on |
 
-Scroll with the wheel (`Shift`+wheel sideways) or drag. With the canvas focused, `PgUp` / `PgDn` scroll by a canvas height, `Home` / `End` go to the top and bottom, and `Left` / `Right` scroll by a canvas width. **−**, **+** and **Fit** zoom from 25% to 150%; below 50% a block shows only its address. For more room, [open the panel in main](#in-the-main-panel).
+Scroll with the wheel (`Shift`+wheel sideways) or drag. With the canvas focused, `PgUp` / `PgDn` scroll by a canvas height, `Home` / `End` go to the top and bottom, and `Left` / `Right` scroll by a canvas width. **−**, **+**, and **Fit** zoom from 25% to 150% with a live percentage readout between **−** and **+** (inlined onto the navigation row on wide panes); below 50% a block shows only its address. Graphs with more than 12 blocks show an interactive corner minimap for clicking or dragging to pan. For more room, close the sidebar or the inspector.
 
 Click a line, or move with `Up` / `Down`, to select it. `Enter` follows a call or jump: following a call shows the called function's graph, and `Alt+Left` returns. The other way up the call tree is **called from N places**, which opens **References** for the function's first instruction. `Tab` leaves the graph, and `Escape` returns to the listing at the same instruction. The listing is the text form of the graph.
 

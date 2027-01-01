@@ -21,10 +21,11 @@ import (
 // debugging. It also caches the visible paragraph geometry gvcode hands every
 // gutter, which the end-of-line history inlays reuse to find line baselines.
 type CoverageGutter struct {
-	th       *uitheme.ResolvedTheme
-	lines    map[int]bool // 1-based executed lines
-	visible  []gutter.Paragraph
-	viewport image.Rectangle
+	th            *uitheme.ResolvedTheme
+	lines         map[int]bool // 1-based executed lines
+	tutorialLines map[int]bool // 1-based tutorial highlight lines
+	visible       []gutter.Paragraph
+	viewport      image.Rectangle
 }
 
 var _ gutter.InteractiveGutter = (*CoverageGutter)(nil)
@@ -40,15 +41,22 @@ func (g *CoverageGutter) SetTheme(th *uitheme.ResolvedTheme) { g.th = th }
 // SetLines replaces the 1-based executed line set for the displayed document.
 func (g *CoverageGutter) SetLines(lines map[int]bool) { g.lines = lines }
 
+// SetTutorialLines replaces the 1-based tutorial highlight line set for the
+// displayed document.
+func (g *CoverageGutter) SetTutorialLines(lines map[int]bool) { g.tutorialLines = lines }
+
 // ID returns the unique gvcode gutter provider identifier.
 func (g *CoverageGutter) ID() string { return "asm-coverage" }
 
 // Priority places coverage ticks immediately next to the editor text (right of line numbers).
 func (g *CoverageGutter) Priority() int { return 150 }
 
-// Width reserves space for the ✓ coverage tick.
+// Width reserves space for the ✓ coverage tick once there is something to mark.
 func (g *CoverageGutter) Width(_ layout.Context, _ *text.Shaper, _ text.Parameters, _ int) unit.Dp {
-	return unit.Dp(12)
+	if len(g.lines) == 0 && len(g.tutorialLines) == 0 {
+		return 0
+	}
+	return unit.Dp(10)
 }
 
 // HandleClick returns false because coverage ticks are informational.
@@ -71,15 +79,24 @@ func (g *CoverageGutter) Layout(gtx layout.Context, ctx gutter.GutterContext) la
 
 	w := gtx.Constraints.Max.X
 	h := gtx.Constraints.Max.Y
-	if g.th == nil || len(g.lines) == 0 {
+	if g.th == nil || (len(g.lines) == 0 && len(g.tutorialLines) == 0) {
 		return layout.Dimensions{Size: image.Pt(w, h)}
 	}
 	cx := float32(w) * 0.5
 	s := float32(gtx.Dp(unit.Dp(3.2)))
 	strokeW := max(float32(gtx.Dp(unit.Dp(1.4))), 1.4)
 	col := g.th.Palette.Success
+	barW := max(gtx.Dp(unit.Dp(3)), 2)
+	accent := g.th.Palette.Accent
 
 	for _, para := range ctx.Paragraphs {
+		if g.tutorialLines[para.Index+1] {
+			topY := para.StartY - ctx.Viewport.Min.Y - para.Ascent.Ceil()
+			botY := para.EndY - ctx.Viewport.Min.Y + para.Descent.Ceil()
+			if botY > topY {
+				paint.FillShape(gtx.Ops, accent, clip.Rect(image.Rect(max(0, w-barW), topY, w, botY)).Op())
+			}
+		}
 		if !g.lines[para.Index+1] {
 			continue
 		}

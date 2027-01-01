@@ -170,7 +170,7 @@ func CompactIconButton(
 ) layout.Dimensions {
 	sz := sectionIconSize(th, sec)
 	return compactButtonFrame(gtx, th, btn, accent, filled, func(gtx layout.Context, fg color.NRGBA) layout.Dimensions {
-		return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(4), Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return Mark(gtx, id, sz, fg, name)
 		})
 	})
@@ -200,6 +200,36 @@ func CompactButtonWithIcon(
 					l.Color = fg
 					l.MaxLines = 1
 					return l.Layout(gtx)
+				}),
+			)
+		})
+	})
+}
+
+// CompactMenuButton renders a CompactButton with a trailing chevron icon for
+// opening a popup menu without using non-builtin Unicode runes.
+func CompactMenuButton(
+	gtx layout.Context,
+	th *uitheme.ResolvedTheme,
+	sec config.FontSection,
+	btn *widget.Clickable,
+	label string,
+	accent color.NRGBA,
+	filled bool,
+) layout.Dimensions {
+	iconSz := sectionIconSize(th, sec)
+	return compactButtonFrame(gtx, th, btn, accent, filled, func(gtx layout.Context, fg color.NRGBA) layout.Dimensions {
+		return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(6), Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					l := th.Label(sec, font.SemiBold, label)
+					l.Color = fg
+					l.MaxLines = 1
+					return l.Layout(gtx)
+				}),
+				layout.Rigid(layout.Spacer{Width: unit.Dp(3)}.Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return DrawIcon(gtx, IconTreeExpanded, iconSz, fg)
 				}),
 			)
 		})
@@ -288,7 +318,7 @@ func compactButtonFrame(
 		return layout.Background{}.Layout(gtx,
 			func(gtx layout.Context) layout.Dimensions {
 				sz := gtx.Constraints.Min
-				r := gtx.Dp(unit.Dp(5))
+				r := gtx.Dp(unit.Dp(6))
 				fillRoundedBox(gtx.Ops, sz, r, c.bg)
 				strokeInsetRoundedBox(gtx.Ops, sz, r, strokePx, c.border)
 				if c.band.A != 0 {
@@ -306,18 +336,58 @@ func compactButtonFrame(
 	})
 }
 
-// Pill renders a compact rounded badge for status tags and RFLAGS indicators
+// Checkbox draws a box with a check mark while checked, and label beside it.
+func Checkbox(gtx layout.Context, th *uitheme.ResolvedTheme, sec config.FontSection, btn *widget.Clickable, label string, checked bool) layout.Dimensions {
+	p := th.Palette
+	return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		semantic.CheckBox.Add(gtx.Ops)
+		semantic.SelectedOp(checked).Add(gtx.Ops)
+		dims := layout.UniformInset(unit.Dp(3)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					size := th.Section(sec).Size
+					side := gtx.Sp(size) + gtx.Dp(unit.Dp(2))
+					box, r := image.Pt(side, side), gtx.Dp(unit.Dp(3))
+					if !checked {
+						border := p.TextMuted
+						if btn.Hovered() {
+							border = p.Accent
+						}
+						strokeInsetRoundedBox(gtx.Ops, box, r, max(gtx.Dp(unit.Dp(1)), 1), border)
+						return layout.Dimensions{Size: box}
+					}
+					fillRoundedBox(gtx.Ops, box, r, p.Accent)
+					defer op.Offset(image.Pt(gtx.Dp(unit.Dp(1)), gtx.Dp(unit.Dp(1)))).Push(gtx.Ops).Pop()
+					DrawIcon(gtx, IconCheck, size, p.Bg)
+					return layout.Dimensions{Size: box}
+				}),
+				layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					l := th.Label(sec, font.Medium, label)
+					l.Color = p.Text
+					l.MaxLines = 1
+					return l.Layout(gtx)
+				}),
+			)
+		})
+		if gtx.Focused(btn) {
+			strokeInsetRoundedBox(gtx.Ops, dims.Size, gtx.Dp(unit.Dp(4)), max(gtx.Dp(th.FocusRingWidth), 1), p.FocusRing)
+		}
+		return dims
+	})
+}
+
+// Pill renders a compact rounded capsule badge for status tags and RFLAGS indicators
 // using sec's bold font metrics and the supplied background and foreground colors.
 func Pill(gtx layout.Context, th *uitheme.ResolvedTheme, sec config.FontSection, txt string, bg, fg color.NRGBA) layout.Dimensions {
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
 			sz := gtx.Constraints.Min
-			r := gtx.Dp(unit.Dp(4))
-			fillRoundedBox(gtx.Ops, sz, r, bg)
+			fillRoundedBox(gtx.Ops, sz, sz.Y/2, bg)
 			return layout.Dimensions{Size: sz}
 		},
 		func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: unit.Dp(2), Bottom: unit.Dp(2), Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: unit.Dp(2), Bottom: unit.Dp(2), Left: unit.Dp(7), Right: unit.Dp(7)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				l := th.Label(sec, font.Bold, txt)
 				l.Color = fg
 				l.MaxLines = 1
@@ -325,6 +395,328 @@ func Pill(gtx layout.Context, th *uitheme.ResolvedTheme, sec config.FontSection,
 			})
 		},
 	)
+}
+
+// PillWithDot renders a bordered capsule badge with a leading circular dot
+// tinted dotColor, used for the execution status indicator.
+func PillWithDot(gtx layout.Context, th *uitheme.ResolvedTheme, sec config.FontSection, txt string, bg, border, fg, dotColor color.NRGBA) layout.Dimensions {
+	dotSz := th.Section(sec).Size * 0.65
+	strokePx := max(gtx.Dp(unit.Dp(1)), 1)
+	return layout.Background{}.Layout(gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			sz := gtx.Constraints.Min
+			r := sz.Y / 2
+			fillRoundedBox(gtx.Ops, sz, r, bg)
+			strokeInsetRoundedBox(gtx.Ops, sz, r, strokePx, border)
+			return layout.Dimensions{Size: sz}
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: unit.Dp(3), Bottom: unit.Dp(3), Left: unit.Dp(9), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return DrawIcon(gtx, IconDirtyDot, dotSz, dotColor)
+					}),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						l := th.Label(sec, font.SemiBold, txt)
+						l.Color = fg
+						l.MaxLines = 1
+						return l.Layout(gtx)
+					}),
+				)
+			})
+		},
+	)
+}
+
+// Card renders a rounded 6dp surface container with a 1dp hairline border.
+func Card(gtx layout.Context, th *uitheme.ResolvedTheme, bg, border color.NRGBA, content layout.Widget) layout.Dimensions {
+	strokePx := max(gtx.Dp(unit.Dp(1)), 1)
+	r := gtx.Dp(unit.Dp(6))
+	return layout.Background{}.Layout(gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			sz := gtx.Constraints.Min
+			fillRoundedBox(gtx.Ops, sz, r, bg)
+			strokeInsetRoundedBox(gtx.Ops, sz, r, strokePx, border)
+			return layout.Dimensions{Size: sz}
+		},
+		content,
+	)
+}
+
+// StripTab renders a compact borderless tab chip for inspector and console tab
+// bars with a 2dp Accent bottom bar when active.
+func StripTab(gtx layout.Context, th *uitheme.ResolvedTheme, sec config.FontSection, btn *widget.Clickable, label string, active bool) layout.Dimensions {
+	p := th.Palette
+	return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		semantic.SelectedOp(active).Add(gtx.Ops)
+		hovered := btn.Hovered()
+		focused := gtx.Focused(btn)
+		fg := p.TextMuted
+		weight := font.Medium
+		if active {
+			fg = p.Accent
+			weight = font.Bold
+		} else if hovered {
+			fg = p.Text
+		}
+		return layout.Background{}.Layout(gtx,
+			func(gtx layout.Context) layout.Dimensions {
+				sz := gtx.Constraints.Min
+				if hovered && !active {
+					fillRoundedBox(gtx.Ops, sz, gtx.Dp(unit.Dp(4)), adjustHover(p.HeaderBg, p.Dark, hoverContrastDelta))
+				}
+				if active && sz.X > 0 && sz.Y > 0 {
+					barH := min(max(gtx.Dp(unit.Dp(2)), 2), sz.Y)
+					defer clip.Rect(image.Rect(0, sz.Y-barH, sz.X, sz.Y)).Push(gtx.Ops).Pop()
+					paint.ColorOp{Color: p.Accent}.Add(gtx.Ops)
+					paint.PaintOp{}.Add(gtx.Ops)
+				}
+				if focused {
+					strokeInsetRoundedBox(gtx.Ops, sz, gtx.Dp(unit.Dp(3)), max(gtx.Dp(th.FocusRingWidth), 1), p.FocusRing)
+				}
+				return layout.Dimensions{Size: sz}
+			},
+			func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Top: unit.Dp(5), Bottom: unit.Dp(5), Left: unit.Dp(4), Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					l := th.Label(sec, weight, label)
+					l.Color = fg
+					l.MaxLines = 1
+					return l.Layout(gtx)
+				})
+			},
+		)
+	})
+}
+
+// FilterChip renders a compact capsule filter button: filled Accent when active,
+// soft borderless surface when inactive.
+func FilterChip(gtx layout.Context, th *uitheme.ResolvedTheme, sec config.FontSection, btn *widget.Clickable, label string, active bool) layout.Dimensions {
+	p := th.Palette
+	return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		semantic.SelectedOp(active).Add(gtx.Ops)
+		hovered := btn.Hovered()
+		focused := gtx.Focused(btn)
+		bg, fg, weight := p.PanelBg, p.TextMuted, font.Medium
+		if active {
+			bg, fg, weight = p.Accent, p.Bg, font.SemiBold
+		}
+		if hovered {
+			bg = adjustHover(bg, p.Dark, hoverContrastDelta)
+			if !active {
+				fg = p.Text
+			}
+		}
+		strokePx := max(gtx.Dp(th.FocusRingWidth), 1)
+		return layout.Background{}.Layout(gtx,
+			func(gtx layout.Context) layout.Dimensions {
+				sz := gtx.Constraints.Min
+				r := sz.Y / 2
+				fillRoundedBox(gtx.Ops, sz, r, bg)
+				if focused {
+					strokeInsetRoundedBox(gtx.Ops, sz, r, strokePx, p.FocusRing)
+					if active {
+						in := image.Pt(strokePx, strokePx)
+						off := op.Offset(in).Push(gtx.Ops)
+						strokeInsetRoundedBox(gtx.Ops, sz.Sub(in.Mul(2)), max(r-strokePx, 0), max(gtx.Dp(unit.Dp(1)), 1), p.Bg)
+						off.Pop()
+					}
+				}
+				return layout.Dimensions{Size: sz}
+			},
+			func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Top: unit.Dp(3), Bottom: unit.Dp(3), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					l := th.Label(sec, weight, label)
+					l.Color = fg
+					l.MaxLines = 1
+					return l.Layout(gtx)
+				})
+			},
+		)
+	})
+}
+
+// SegmentedGroup wraps borderless SegmentedItem controls inside a rounded track.
+func SegmentedGroup(gtx layout.Context, th *uitheme.ResolvedTheme, children ...layout.Widget) layout.Dimensions {
+	p := th.Palette
+	strokePx := max(gtx.Dp(unit.Dp(1)), 1)
+	r := gtx.Dp(unit.Dp(6))
+	return layout.Background{}.Layout(gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			sz := gtx.Constraints.Min
+			fillRoundedBox(gtx.Ops, sz, r, p.Bg)
+			strokeInsetRoundedBox(gtx.Ops, sz, r, strokePx, p.Border)
+			return layout.Dimensions{Size: sz}
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: unit.Dp(2), Bottom: unit.Dp(2), Left: unit.Dp(2), Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				var buf [12]layout.FlexChild
+				var items []layout.FlexChild
+				need := max(len(children)*2-1, 0)
+				if need <= len(buf) {
+					items = buf[:0]
+				} else {
+					items = make([]layout.FlexChild, 0, need)
+				}
+				for i, child := range children {
+					if i > 0 {
+						items = append(items, layout.Rigid(layout.Spacer{Width: unit.Dp(2)}.Layout))
+					}
+					items = append(items, layout.Rigid(child))
+				}
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, items...)
+			})
+		},
+	)
+}
+
+// SegmentedItem renders a single segment inside a SegmentedGroup.
+func SegmentedItem(gtx layout.Context, th *uitheme.ResolvedTheme, sec config.FontSection, btn *widget.Clickable, label string, active, enabled bool) layout.Dimensions {
+	p := th.Palette
+	if !enabled {
+		gtx = gtx.Disabled()
+	}
+	return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		semantic.SelectedOp(active).Add(gtx.Ops)
+		hovered := enabled && btn.Hovered()
+		focused := enabled && gtx.Focused(btn)
+		bg, fg, weight := color.NRGBA{}, p.TextMuted, font.Medium
+		if active {
+			bg, fg, weight = p.Accent, p.Bg, font.Bold
+		} else if hovered {
+			bg = adjustHover(p.HeaderBg, p.Dark, hoverContrastDelta)
+			fg = p.Text
+		}
+		if !enabled && !active {
+			fg.A = 115
+		}
+		strokePx := max(gtx.Dp(th.FocusRingWidth), 1)
+		r := gtx.Dp(unit.Dp(4))
+		return layout.Background{}.Layout(gtx,
+			func(gtx layout.Context) layout.Dimensions {
+				sz := gtx.Constraints.Min
+				if bg.A != 0 {
+					fillRoundedBox(gtx.Ops, sz, r, bg)
+				}
+				if focused {
+					strokeInsetRoundedBox(gtx.Ops, sz, r, strokePx, p.FocusRing)
+					if active {
+						in := image.Pt(strokePx, strokePx)
+						off := op.Offset(in).Push(gtx.Ops)
+						strokeInsetRoundedBox(gtx.Ops, sz.Sub(in.Mul(2)), max(r-strokePx, 0), max(gtx.Dp(unit.Dp(1)), 1), p.Bg)
+						off.Pop()
+					}
+				}
+				return layout.Dimensions{Size: sz}
+			},
+			func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Top: unit.Dp(3), Bottom: unit.Dp(3), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					l := th.Label(sec, weight, label)
+					l.Color = fg
+					l.MaxLines = 1
+					return l.Layout(gtx)
+				})
+			},
+		)
+	})
+}
+
+// RailButton renders a vertical 44dp activity-rail button with a centered icon,
+// compact label, optional top-right badge, and a 2dp Accent left bar when active.
+func RailButton(gtx layout.Context, th *uitheme.ResolvedTheme, btn *widget.Clickable, id IconID, label, badge string, active bool) layout.Dimensions {
+	p := th.Palette
+	minW := gtx.Dp(unit.Dp(40))
+	minH := gtx.Dp(unit.Dp(42))
+	return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		semantic.SelectedOp(active).Add(gtx.Ops)
+		hovered := btn.Hovered()
+		focused := gtx.Focused(btn)
+		fg := p.TextMuted
+		bg := color.NRGBA{}
+		weight := font.Medium
+		if active {
+			fg = p.Accent
+			bg = p.HeaderBg
+			weight = font.SemiBold
+		} else if hovered {
+			fg = p.Text
+			bg = adjustHover(p.Bg, p.Dark, hoverContrastDelta)
+		}
+		if gtx.Constraints.Min.X < minW {
+			gtx.Constraints.Min.X = min(minW, gtx.Constraints.Max.X)
+		}
+		if gtx.Constraints.Min.Y < minH {
+			gtx.Constraints.Min.Y = min(minH, gtx.Constraints.Max.Y)
+		}
+		baseSz := th.Section(config.SectionWorkspace).Size
+		iconSz := baseSz * 1.45
+		labelSz := max(baseSz*0.78, 9)
+		badgeSz := max(baseSz*0.68, 8)
+		return layout.Stack{Alignment: layout.Center}.Layout(gtx,
+			layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+				sz := gtx.Constraints.Min
+				r := gtx.Dp(unit.Dp(6))
+				if bg.A != 0 {
+					fillRoundedBox(gtx.Ops, sz, r, bg)
+				}
+				if active && sz.Y > 0 {
+					barW := max(gtx.Dp(unit.Dp(2)), 2)
+					barPad := min(gtx.Dp(unit.Dp(6)), sz.Y/4)
+					defer clip.Rect(image.Rect(0, barPad, barW, sz.Y-barPad)).Push(gtx.Ops).Pop()
+					paint.ColorOp{Color: p.Accent}.Add(gtx.Ops)
+					paint.PaintOp{}.Add(gtx.Ops)
+				}
+				if focused {
+					strokeInsetRoundedBox(gtx.Ops, sz, r, max(gtx.Dp(th.FocusRingWidth), 1), p.FocusRing)
+				}
+				return layout.Dimensions{Size: sz}
+			}),
+			layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Top: unit.Dp(5), Bottom: unit.Dp(4), Left: unit.Dp(3), Right: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Vertical, Alignment: layout.Middle}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return DrawIcon(gtx, id, iconSz, fg)
+						}),
+						layout.Rigid(layout.Spacer{Height: unit.Dp(2)}.Layout),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							l := th.Label(config.SectionWorkspace, weight, label)
+							l.TextSize = labelSz
+							l.LineHeight = labelSz * 1.15
+							l.Color = fg
+							l.MaxLines = 1
+							return l.Layout(gtx)
+						}),
+					)
+				})
+			}),
+			layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+				if badge == "" {
+					return layout.Dimensions{}
+				}
+				return layout.NE.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Top: unit.Dp(2), Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.Background{}.Layout(gtx,
+							func(gtx layout.Context) layout.Dimensions {
+								sz := gtx.Constraints.Min
+								fillRoundedBox(gtx.Ops, sz, sz.Y/2, p.Accent)
+								return layout.Dimensions{Size: sz}
+							},
+							func(gtx layout.Context) layout.Dimensions {
+								return layout.Inset{Top: unit.Dp(1), Bottom: unit.Dp(1), Left: unit.Dp(4), Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									l := th.Label(config.SectionWorkspace, font.Bold, badge)
+									l.TextSize = badgeSz
+									l.LineHeight = badgeSz * 1.1
+									l.Color = p.Bg
+									l.MaxLines = 1
+									return l.Layout(gtx)
+								})
+							},
+						)
+					})
+				})
+			}),
+		)
+	})
 }
 
 // IconPill renders a compact rounded badge containing a single vector icon

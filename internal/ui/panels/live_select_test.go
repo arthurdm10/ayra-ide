@@ -30,7 +30,7 @@ func liveSnap(rip uint64) debug.Snapshot {
 func liveShell(t testing.TB) *testShell {
 	t.Helper()
 	ts := newTestShell(t, nil)
-	ts.shell.activeInspectorTab = inspectorTabDisasm
+	ts.shell.showDisasm()
 	startStoppedWithRichSnap(t, ts, liveSnap(0x401005))
 	ts.frame()
 	return ts
@@ -73,7 +73,7 @@ func TestLiveSelectionByClickAndArrows(t *testing.T) {
 	ts := liveShell(t)
 	s := ts.shell
 	selectLive(t, ts, 0x401007)
-	require.True(t, ts.focused(&s.subFocus), "a row click does not focus the panel")
+	require.True(t, ts.focused(&s.mainFocus), "a row click does not focus the panel")
 	ts.press(key.NameDownArrow, 0)
 	wantLive(t, ts, 0x401008)
 	ts.press(key.NameUpArrow, 0)

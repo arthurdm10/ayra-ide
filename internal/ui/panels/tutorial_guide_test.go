@@ -15,11 +15,13 @@ import (
 	"github.com/arthurdm10/ayra-ide/internal/config"
 	"github.com/arthurdm10/ayra-ide/internal/debug"
 	"github.com/arthurdm10/ayra-ide/internal/tutorial"
+	uitheme "github.com/arthurdm10/ayra-ide/internal/ui/theme"
 
 	"gioui.org/io/input"
 	"gioui.org/io/key"
 	"github.com/oligo/gvcode"
 	"github.com/oligo/gvcode/textstyle/decoration"
+	gvsyntax "github.com/oligo/gvcode/textstyle/syntax"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -37,7 +39,7 @@ func TestTutorialDecorations(t *testing.T) {
 	d := decs[0]
 	require.Equal(t, tutorialDecorationSource, d.Source, "unexpected decoration: %+v", d)
 	require.NotNil(t, d.Background, "unexpected decoration: %+v", d)
-	require.NotNil(t, d.Border, "unexpected decoration: %+v", d)
+	require.Nil(t, d.Border, "tutorial highlight should use calm background tint + gutter bar without border box: %+v", d)
 
 	// Follows marker after an edit inserts lines above.
 	shifted := "\n\n" + src
@@ -353,7 +355,7 @@ func TestLessonGuidesOnlyWithLessonInLearnTab(t *testing.T) {
 		return ts.ctrl.Snapshot().Tutorial.Active != nil
 	})
 	ts.ctrl.LessonGoto(1) // about the console, which does not hold the focus
-	ts.command(app.CmdToggleDisasmMain)
+	ts.command(app.CmdFocusDisassembly)
 	want("Files tab at startup", false)
 	ts.ctrl.LessonGoto(0) // about the editor
 	ts.settle()
@@ -442,4 +444,103 @@ func TestCalloutBadgeLeavesButtonsFree(t *testing.T) {
 	require.Equal(t, panelConsole, s.lastPanel, "focused panel = %v, want the console", s.lastPanel)
 	after := clearButton()
 	assert.Equal(t, before, after, "Clear moved from %v to %v when the panel took the focus", before, after)
+}
+
+func TestFocusedLearnHeaderAndAdaptiveLayout(t *testing.T) {
+	ts, _ := newLearnTestShell(t, nil)
+	s := ts.shell
+	origEditor := s.editorSplit.Ratio
+	origInspector := s.inspectorSplit.Ratio
+
+	ts.startLesson("flags-branches", "Flags and branches")
+	s.openLearn()
+	ts.settle()
+
+	got := labels(&ts.router)
+	assert.Contains(t, got, "Lessons")
+	assert.Contains(t, got, "Files")
+	assert.Contains(t, got, s.explorer.learn.crumbText)
+	assert.True(t, slices.ContainsFunc(got, func(l string) bool {
+		return len(l) > len("Lesson ") && l[:7] == "Lesson "
+	}), "expected Lesson N/M breadcrumb")
+	assert.NotContains(t, got, "Outline", "focused Learn header should hide Outline tab")
+	assert.NotContains(t, got, "Search", "focused Learn header should hide Search tab")
+	assert.False(t, slices.ContainsFunc(got, func(l string) bool {
+		return len(l) >= 8 && l[:8] == "Folder: "
+	}), "focused Learn header should hide Folder: header")
+
+	// Editor split widens during active lesson.
+	assert.GreaterOrEqual(t, s.editorSplit.Ratio, float32(0.62), "active lesson should widen editor split")
+
+	// Register-focused step raises inspectorSplit to collapse lower clutter.
+	s.learnLayout.lastTarget = ""
+	s.inspectorSplit.Ratio = origInspector
+	s.regSplit.dragged = false
+	snap := withLesson(ts.ctrl.Snapshot(), func(a *app.LessonView) { a.FocusTarget = "registers" })
+	s.syncLearnLayout(snap)
+	assert.Equal(t, float32(0.72), s.inspectorSplit.Ratio, "registers target should prioritize upper registers")
+
+	// Editor-focused step gives wider editor breathing room.
+	snap = withLesson(ts.ctrl.Snapshot(), func(a *app.LessonView) { a.FocusTarget = "editor" })
+	s.syncLearnLayout(snap)
+	assert.GreaterOrEqual(t, s.editorSplit.Ratio, float32(0.72), "editor target should widen editor split")
+	assert.Equal(t, origInspector, s.inspectorSplit.Ratio, "non-registers target should restore inspector split")
+
+	// Manual drag override is respected across target switches.
+	s.learnLayout.editorDragged = true
+	s.editorSplit.Ratio = 0.55
+	snap = withLesson(ts.ctrl.Snapshot(), func(a *app.LessonView) { a.FocusTarget = "registers" })
+	s.syncLearnLayout(snap)
+	assert.Equal(t, float32(0.55), s.editorSplit.Ratio, "manual drag should not be overwritten")
+
+	// Leaving Learn to Files restores non-dragged ratios.
+	s.learnLayout.editorDragged = false
+	ts.clickLabel("Files", 0)
+	ts.settle()
+	assert.Equal(t, origEditor, s.editorSplit.Ratio, "editor split should restore after leaving Learn")
+	assert.Equal(t, origInspector, s.inspectorSplit.Ratio, "inspector split should restore after leaving Learn")
+}
+
+func TestTutorialAnchorConcealmentAndGutterBar(t *testing.T) {
+	// Anchor-only comments conceal completely including prefix.
+	toks := appendCommentTokens(nil, "# @mov", 10, true)
+	require.Len(t, toks, 1)
+	assert.Equal(t, uitheme.ScopeHiddenAnchor, toks[0].Scope)
+	assert.Equal(t, 10, toks[0].Start)
+	assert.Equal(t, 16, toks[0].End)
+
+	// Inline comments keep prose visible and conceal trailing whitespace + @marker.
+	comment := "# 7 - 7   @cmp-equal"
+	toks = appendCommentTokens(nil, comment, 0, true)
+	require.Len(t, toks, 2)
+	assert.Equal(t, gvsyntax.Token{Start: 0, End: 7, Scope: uitheme.ScopeComment}, toks[0])
+	assert.Equal(t, gvsyntax.Token{Start: 7, End: len(comment), Scope: uitheme.ScopeHiddenAnchor}, toks[1])
+
+	// With conceal disabled, comment remains a single ScopeComment token.
+	toks = appendCommentTokens(nil, comment, 0, false)
+	require.Len(t, toks, 1)
+	assert.Equal(t, gvsyntax.Token{Start: 0, End: len(comment), Scope: uitheme.ScopeComment}, toks[0])
+
+	// Live lesson conceals anchors without mutating buffer text and sets gutter highlight lines.
+	ts, _ := newLearnTestShell(t, nil)
+	s := ts.shell
+	ts.startLesson("first-program", "Your first program")
+	origText := s.editor.Text()
+	s.openLearn()
+	ts.settle()
+	assert.True(t, s.concealingAnchors, "active lesson should conceal @anchors by default")
+	assert.NotEmpty(t, s.covGutter.tutorialLines, "active lesson should populate CoverageGutter.tutorialLines")
+	assert.Equal(t, origText, s.editor.Text(), "buffer text must remain untouched for tutorial.Resolve")
+
+	// Toggle @anchors button reveals them again.
+	ts.clickLabel("@anchors", 0)
+	ts.settle()
+	assert.True(t, s.showTutorialAnchors)
+	assert.False(t, s.concealingAnchors)
+
+	// Leaving Learn clears gutter lines and disables concealment.
+	ts.clickLabel("Files", 0)
+	ts.settle()
+	assert.Empty(t, s.covGutter.tutorialLines, "leaving Learn should clear gutter accent bar lines")
+	assert.False(t, s.concealingAnchors, "leaving Learn should stop concealing anchors")
 }

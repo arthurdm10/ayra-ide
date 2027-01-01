@@ -123,3 +123,45 @@ func TestEncodeSIMDLaneExpr(t *testing.T) {
 	_, err = EncodeSIMDLaneExpr("xmm0", 16, SIMDFormat("bogus"), 0, "1.0")
 	assert.Error(t, err, "expected invalid format error")
 }
+
+func TestSIMDLaneChanged(t *testing.T) {
+	prev := make([]byte, 16)
+	cur := make([]byte, 16)
+	binary.LittleEndian.PutUint32(cur[4:8], math.Float32bits(3.5))
+
+	assert.Equal(t, 4, SIMDLaneCount(16, SIMDFmtF32))
+	assert.Equal(t, 16, SIMDLaneCount(16, SIMDFmtI8))
+	assert.Equal(t, 0, SIMDLaneCount(16, SIMDFormat("bogus")))
+	assert.Equal(t, 0, SIMDLaneCount(0, SIMDFmtF32))
+
+	unchanged := SIMDRegister{Name: "XMM0", Width: 16, Bytes: cur, PrevBytes: cur, Changed: false}
+	assert.False(t, SIMDLaneChanged(unchanged, SIMDFmtF32, 1))
+
+	changed := SIMDRegister{Name: "XMM0", Width: 16, Bytes: cur, PrevBytes: prev, Changed: true}
+	assert.False(t, SIMDLaneChanged(changed, SIMDFmtF32, 0))
+	assert.True(t, SIMDLaneChanged(changed, SIMDFmtF32, 1))
+	assert.False(t, SIMDLaneChanged(changed, SIMDFmtF32, 2))
+	assert.False(t, SIMDLaneChanged(changed, SIMDFmtF32, 3))
+	assert.False(t, SIMDLaneChanged(changed, SIMDFmtF32, -1))
+	assert.False(t, SIMDLaneChanged(changed, SIMDFmtF32, 4))
+	assert.False(t, SIMDLaneChanged(changed, SIMDFormat("bogus"), 1))
+
+	for _, f := range []SIMDFormat{SIMDFmtF64, SIMDFmtI8, SIMDFmtI16, SIMDFmtI32, SIMDFmtI64, SIMDFmtHex} {
+		count := SIMDLaneCount(16, f)
+		anyChanged := false
+		for i := range count {
+			if SIMDLaneChanged(changed, f, i) {
+				anyChanged = true
+			}
+		}
+		assert.True(t, anyChanged, "expected at least one changed lane for format %s", f)
+	}
+	assert.True(t, SIMDLaneChanged(changed, SIMDFmtF64, 0))
+	assert.False(t, SIMDLaneChanged(changed, SIMDFmtF64, 1))
+
+	// Synthetic snapshot with Changed=true and no PrevBytes treats valid lanes as changed.
+	noPrev := SIMDRegister{Name: "XMM0", Width: 16, Bytes: cur, Changed: true}
+	assert.True(t, SIMDLaneChanged(noPrev, SIMDFmtF32, 0))
+	assert.True(t, SIMDLaneChanged(noPrev, SIMDFmtF32, 3))
+	assert.False(t, SIMDLaneChanged(noPrev, SIMDFmtF32, 4))
+}

@@ -1,6 +1,7 @@
 package panels
 
 import (
+	"github.com/arthurdm10/ayra-ide/internal/app"
 	"image"
 	"math"
 
@@ -30,6 +31,29 @@ const (
 func cyclePanel(cur panelID, dir int) panelID {
 	n := int(panelCount)
 	return panelID(((int(cur)+dir)%n + n) % n)
+}
+
+// stepPanel returns the panel dir steps from cur, passing those not on screen.
+func (s *Shell) stepPanel(snap app.StateSnapshot, cur panelID, dir int) panelID {
+	for range panelCount {
+		cur = cyclePanel(cur, dir)
+		switch cur {
+		case panelExplorer:
+			if s.sidebarHidden {
+				continue
+			}
+		case panelRegisters:
+			if s.inspectorHidden {
+				continue
+			}
+		case panelInspector:
+			if s.inspectorHidden || s.binaryContextActive(snap) {
+				continue
+			}
+		}
+		break
+	}
+	return cur
 }
 
 // panelTag is a focus target for a panel region. It has a non-zero size so
@@ -65,18 +89,15 @@ func (s *Shell) panelTag(id panelID) event.Tag {
 // button inside a panel, it returns the last panel known to hold focus.
 func (s *Shell) focusedPanel(gtx layout.Context) panelID {
 	switch {
-	case gtx.Focused(&s.cfg.tag):
-		s.lastPanel = s.disasmPanel()
-	case gtx.Focused(&s.gotoInput), gtx.Focused(&s.binaryFilter), gtx.Focused(&s.binaryArgs):
-		s.lastPanel = s.disasmPanel()
-	case gtx.Focused(s.editor), gtx.Focused(&s.mainFocus), s.findBarFocused(gtx):
+	case gtx.Focused(s.editor), gtx.Focused(&s.mainFocus), s.findBarFocused(gtx),
+		gtx.Focused(&s.cfg.tag), gtx.Focused(&s.gotoInput), gtx.Focused(&s.binaryFilter), gtx.Focused(&s.binaryArgs):
 		s.lastPanel = panelEditor
 	case gtx.Focused(&s.explorerFocus), gtx.Focused(&s.explorer.input), gtx.Focused(&s.explorer.searchInput), gtx.Focused(&s.explorer.learn.predInput), s.explorer.menu.Focused(gtx):
 		s.lastPanel = panelExplorer
-	case gtx.Focused(&s.regFocus), gtx.Focused(&s.regEditInput):
+	case gtx.Focused(&s.regFocus), gtx.Focused(&s.regEditInput), gtx.Focused(&s.binaryDock.filter):
 		s.lastPanel = panelRegisters
 	case gtx.Focused(&s.subFocus), gtx.Focused(&s.memInput), gtx.Focused(&s.memWriteAddr), gtx.Focused(&s.memWriteHex), gtx.Focused(&s.simdEditInput), gtx.Focused(&s.watchExprInput),
-		gtx.Focused(&s.traceCols), gtx.Focused(&s.traceSkip), gtx.Focused(&s.traceCond), s.values.inputFocused(gtx):
+		gtx.Focused(&s.traceCols), gtx.Focused(&s.traceSkip), gtx.Focused(&s.traceCond), s.values.inputFocused(gtx), s.inspectorMoreMenu.Focused(gtx):
 		s.lastPanel = panelInspector
 	case gtx.Focused(&s.consoleFocus), gtx.Focused(&s.consoleInput):
 		s.lastPanel = panelConsole

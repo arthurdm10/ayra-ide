@@ -41,7 +41,7 @@ func (g *foldGutter) Priority() int { return 120 }
 
 // Width reserves space for the arrow; the Gio metric applies the UI scale.
 func (g *foldGutter) Width(layout.Context, *text.Shaper, text.Parameters, int) unit.Dp {
-	return unit.Dp(14)
+	return unit.Dp(11)
 }
 
 // HandleClick notes a click on an arrow for applyFoldClicks.

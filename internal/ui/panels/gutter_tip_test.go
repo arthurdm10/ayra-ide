@@ -90,6 +90,7 @@ func TestGutterTipOpensBesideTheMarker(t *testing.T) {
 	for _, scale := range []float32{1, 1.3, 2} {
 		ts := newTestShell(t, func(c *config.Config) { c.Accessibility.UIScale = scale })
 		ts.now = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+		ts.ctrl.UpdateTabContent(ts.shell.loadedTabID, strings.Repeat("nop\n", 5))
 		ts.setBreakpoint(3, app.BreakpointOptions{})
 		dp := func(v float32) int { return int(v * scale) } // ts.gtx is not scaled
 		at := ts.breakpointColumn(3)

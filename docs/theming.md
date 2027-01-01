@@ -21,7 +21,7 @@ Built-in themes are tested against WCAG 2.2 contrast thresholds: at least **4.5:
 
 ### Color-vision-deficiency verification
 
-`cvd-safe-dark` is checked in `internal/config/cvd_test.go` with the Machado et al. 2009 matrices (severity 1.0, linear RGB) for protanopia, deuteranopia and tritanopia. These pairs must keep a CIE76 ΔE of at least 20 under every simulation: Success/Danger, Warning/Danger, Success/Warning, `breakpoint_dot` against `active_rip_bg`, `flag_on_bg` against `flag_off_bg`, and `reg_changed` against `text`. It is held to the 4.5:1 text threshold, not 7:1.
+`cvd-safe-dark` is checked in `internal/config/cvd_test.go` with the Machado et al. 2009 matrices (severity 1.0, linear RGB) for protanopia, deuteranopia and tritanopia. These pairs must keep a CIE76 ΔE of at least 20 under every simulation: Success/Danger, Warning/Danger, Success/Warning, `breakpoint_dot` against `active_rip_bg`, `flag_on_bg` against `panel_bg`, and `reg_changed` against `text`. It is held to the 4.5:1 text threshold, not 7:1.
 
 ### Interaction with `accessibility.high_contrast`
 
@@ -157,13 +157,15 @@ All keys returned by `config.PaletteKeys()` are listed below. Tokens marked *(su
 | `reg_changed` | Changed Register | Highlight color for CPU registers whose value changed on the last step. |
 | `flag_on_bg` | Set Flag Background | Background of set (`1`) `RFLAGS` pills *(supports alpha)*. |
 | `flag_on_fg` | Set Flag Text | Foreground text of set (`1`) `RFLAGS` pills. |
-| `flag_off_bg` | Clear Flag Background | Background of cleared (`0`) `RFLAGS` pills. |
+| `flag_off_bg` | Clear Flag Outline | Outline of cleared (`0`) `RFLAGS` pills, which have no fill. |
 | `flag_off_fg` | Clear Flag Text | Foreground text of cleared (`0`) `RFLAGS` pills. |
 | `active_rip_bg` | Current Instruction | Highlight behind the currently executing `RIP` line *(supports alpha)*. |
-| `breakpoint_dot` | Breakpoint Dot | Breakpoint marker rendered in the editor gutter. |
+| `breakpoint_dot` | Breakpoint Dot | Breakpoint marker rendered in the editor gutter. Disabled breakpoints use `text_muted`. |
 | `focus_ring` | Focus Ring | Keyboard focus indicator drawn at `accessibility.focus_ring_width_dp`. |
 
 ### Syntax (`x86-64`)
+
+These colors apply to the editor and to the instructions in the **Disassembly** tab. Bold, italic and underline are for the editor only.
 
 | Token Key | Name in Settings | Purpose |
 | --- | --- | --- |

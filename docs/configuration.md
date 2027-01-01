@@ -148,7 +148,7 @@ line_height_sp = effective_size * section.line_height
 | --- | --- |
 | `vscode` (default) | The table in [shortcuts.md](shortcuts.md). |
 | `jetbrains` | Debug keys follow IntelliJ (`F8` step over, `F7` step into, `F9` resume, `Ctrl+F8` breakpoint, `Shift+F10` run). Every command not listed under JetBrains in shortcuts.md keeps its VS Code key. |
-| `gdb` | VS Code keys plus the letters `I` (step into), `O` (step over), `C` (continue) and `F` (step out), active only while the Registers or Stack/Memory/Disassembly panel has focus. |
+| `gdb` | VS Code keys plus the letters `I` (step into), `O` (step over), `C` (continue) and `F` (step out), active only while the Registers, the Stack/Memory panel or the Disassembly tab has focus. |
 
 ### Custom keys (`keybindings`)
 

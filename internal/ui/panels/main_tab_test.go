@@ -3,6 +3,7 @@ package panels
 import (
 	"errors"
 	"fmt"
+	"image"
 	"os"
 	"path/filepath"
 	"slices"
@@ -21,26 +22,22 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// openedBinary shows the listing of a small executable in the inspector.
+// openedBinary shows the listing of a small executable, without the focus.
 func openedBinary(t testing.TB) *testShell {
 	t.Helper()
 	ts := newTestShell(t, nil)
 	ts.ctrl.OpenBinary(buildCFGBinary(t))
 	waitAnalysis(t, ts.ctrl)
-	ts.shell.activeInspectorTab = inspectorTabDisasm
 	ts.frame()
 	return ts
 }
 
-// mainDisasm is openedBinary with the panel moved to the main panel.
+// mainDisasm is openedBinary with the focus on the listing.
 func mainDisasm(t testing.TB) *testShell {
 	t.Helper()
 	ts := openedBinary(t)
-	ts.shell.btnDisasmPlace.Click()
-	ts.frame()
-	ts.frame()
-	require.True(t, ts.shell.disasmMain, "not moved to the main panel")
-	require.True(t, ts.shell.disasmFront, "not moved to the main panel")
+	require.True(t, ts.shell.disasmFront, "opening a binary does not show it")
+	ts.command(app.CmdFocusDisassembly)
 	return ts
 }
 
@@ -94,92 +91,86 @@ func (ts *testShell) clickLabel(label string, dx float32) {
 // tabCloseDx is from the end of a tab's title to the middle of its close button.
 const tabCloseDx = 10
 
-func TestMoveDisasmToMainAndBack(t *testing.T) {
-	ts := mainDisasm(t)
-	s := ts.shell
-	require.Equal(t, inspectorTabStack, s.activeInspectorTab)
-	require.True(t, ts.focused(&s.mainFocus), "main focused")
-	l := labels(&ts.router)
-	require.Contains(t, l, "Disassembly")
-	require.Contains(t, l, "Dock")
-	require.NotContains(t, l, "Disasm")
-	ts.command(app.CmdToggleDisasmMain)
-	require.False(t, s.disasmMain, "after docking: main")
-	require.False(t, s.disasmFront, "after docking: front")
-	require.Equal(t, inspectorTabDisasm, s.activeInspectorTab, "after docking: tab")
-	require.True(t, ts.focused(&s.subFocus), "after docking: focused")
-	docked := labels(&ts.router)
-	require.Contains(t, docked, "Open in main")
-	require.NotContains(t, docked, "Disassembly")
-}
+func TestCloseAndReopenDisasm(t *testing.T) {
+	for name, closeTab := range map[string]func(*testShell){
+		"icon":   func(ts *testShell) { ts.clickLabel("Disassembly", tabCloseDx) },
+		"Ctrl+W": func(ts *testShell) { ts.press("W", key.ModCtrl); ts.settle() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			ts := mainDisasm(t)
+			s := ts.shell
+			s.binaryDock.showCPU = true
+			ts.frame()
+			require.True(t, ts.focused(&s.mainFocus), "main focused")
+			l := labels(&ts.router)
+			require.Contains(t, l, "Disassembly")
+			require.Contains(t, l, "Watch")
+			for _, gone := range []string{"Disasm", "Dock", "Open in main"} {
+				require.NotContains(t, l, gone)
+			}
+			ts.ctrl.SelectInsn(5)
+			s.showBinaryView(ts.ctrl.Snapshot().Analysis, viewSymbols)
+			ts.frame()
+			tabs := len(ts.ctrl.Snapshot().Tabs)
 
-func TestMoveKeepsOtherInspectorTab(t *testing.T) {
-	ts := openedBinary(t)
-	ts.shell.activeInspectorTab = inspectorTabMemory
-	ts.command(app.CmdToggleDisasmMain)
-	require.True(t, ts.shell.disasmFront, "front %v, inspector tab %d", ts.shell.disasmFront, ts.shell.activeInspectorTab)
-	require.Equal(t, inspectorTabMemory, ts.shell.activeInspectorTab, "front %v, inspector tab %d", ts.shell.disasmFront, ts.shell.activeInspectorTab)
-}
+			closeTab(ts)
+			require.False(t, s.disasmOpen, "after closing: open")
+			require.False(t, s.disasmFront, "after closing: front")
+			require.NotContains(t, labels(&ts.router), "Disassembly")
+			require.True(t, ts.focused(s.editor), "after closing: editor focused")
+			snap := ts.ctrl.Snapshot()
+			require.Len(t, snap.Tabs, tabs)
+			require.NotNil(t, snap.Analysis.Listing, "closing the tab closed the binary")
 
-func TestMoveKeepsStaticState(t *testing.T) {
-	ts := openedBinary(t)
-	s := ts.shell
-	ts.ctrl.SelectInsn(5)
-	s.showBinaryView(ts.ctrl.Snapshot().Analysis, viewSymbols)
-	ts.frame()
-	for range 2 { // to the main panel, then back
-		ts.command(app.CmdToggleDisasmMain)
-		require.Equal(t, 5, ts.ctrl.Snapshot().Analysis.Selected, "main %v: selected", s.disasmMain)
-		require.Equal(t, viewSymbols, s.binaryView, "main %v: view", s.disasmMain)
+			ts.command(app.CmdFocusDisassembly)
+			require.True(t, s.disasmFront, "reopened: front")
+			require.Equal(t, 5, ts.ctrl.Snapshot().Analysis.Selected, "reopened: selected")
+			require.Equal(t, viewSymbols, s.binaryView, "reopened: view")
+		})
 	}
 }
 
-func TestMoveKeepsLiveState(t *testing.T) {
+// Opening the binary that is already loaded brings back a tab that was closed.
+func TestOpenBinaryAgainShowsDisasm(t *testing.T) {
+	ts := mainDisasm(t)
+	path := ts.ctrl.Snapshot().Analysis.Path
+	ts.press("W", key.ModCtrl)
+	ts.settle()
+	require.False(t, ts.shell.disasmOpen)
+	ts.ctrl.OpenBinary(path)
+	ts.settle()
+	require.True(t, ts.shell.disasmFront)
+}
+
+func TestShowDisasmKeepsInspectorTab(t *testing.T) {
+	ts := newTestShell(t, nil)
+	ts.shell.activeInspectorTab = inspectorTabMemory
+	ts.command(app.CmdFocusDisassembly)
+	require.True(t, ts.shell.disasmFront, "disasm front")
+	require.Equal(t, inspectorTabMemory, ts.shell.activeInspectorTab)
+}
+
+func TestReopenKeepsLiveState(t *testing.T) {
 	ts := liveShell(t)
 	s := ts.shell
 	s.disasmList.ScrollTo(6)
 	ts.frame()
 	selectLive(t, ts, 0x401007)
-	for range 2 {
-		ts.command(app.CmdToggleDisasmMain)
-		wantLive(t, ts, 0x401007)
-		n := s.disasmList.Position
-		require.Equal(t, 6, n.First, "scrolled to %+v", n)
-	}
-	// The live rows and arrows work in the main panel too.
-	ts.command(app.CmdToggleDisasmMain)
+	ts.command(app.CmdTabClose)
+	require.False(t, s.disasmOpen, "open")
+	ts.command(app.CmdFocusDisassembly)
+	wantLive(t, ts, 0x401007)
+	require.Equal(t, 6, s.disasmList.Position.First, "scrolled to %+v", s.disasmList.Position)
 	selectLive(t, ts, 0x401009)
 	ts.press(key.NameDownArrow, 0)
 	wantLive(t, ts, 0x40100a)
 }
 
-func TestMoveFromEmptyState(t *testing.T) {
+func TestDisasmEmptyState(t *testing.T) {
 	ts := newTestShell(t, nil)
-	ts.command(app.CmdToggleDisasmMain)
+	ts.command(app.CmdFocusDisassembly)
 	require.True(t, ts.shell.disasmFront, "disasm front")
 	require.Contains(t, labels(&ts.router), "Build, debug or open a binary to view disassembly.")
-}
-
-func TestTabCloseDocksOnce(t *testing.T) {
-	for name, dock := range map[string]func(*testShell){
-		"tab":    func(ts *testShell) { ts.clickLabel("Disassembly", tabCloseDx) },
-		"button": func(ts *testShell) { ts.clickLabel("Dock", 0) },
-	} {
-		t.Run(name, func(t *testing.T) {
-			ts := mainDisasm(t)
-			tabs := len(ts.ctrl.Snapshot().Tabs)
-			dock(ts)
-			snap := ts.ctrl.Snapshot()
-			require.False(t, ts.shell.disasmMain, "main %v, tab %d, %d source tabs", ts.shell.disasmMain, ts.shell.activeInspectorTab, len(snap.Tabs))
-			require.Equal(t, inspectorTabDisasm, ts.shell.activeInspectorTab, "main %v, tab %d, %d source tabs", ts.shell.disasmMain, ts.shell.activeInspectorTab, len(snap.Tabs))
-			require.Len(t, snap.Tabs, tabs, "main %v, tab %d, %d source tabs", ts.shell.disasmMain, ts.shell.activeInspectorTab, len(snap.Tabs))
-			require.NotNil(t, snap.Analysis.Listing, "main %v, tab %d, %d source tabs", ts.shell.disasmMain, ts.shell.activeInspectorTab, len(snap.Tabs))
-			ts.ctrl.SelectInsn(1)
-			ts.frame()
-			ts.press(key.NameDownArrow, 0)
-			require.Equal(t, 2, ts.ctrl.Snapshot().Analysis.Selected, "Down moved the selection from 1")
-		})
-	}
 }
 
 func TestDisasmTabClick(t *testing.T) {
@@ -222,32 +213,25 @@ func TestLeavingGraphKeepsFocus(t *testing.T) {
 	}
 }
 
-func TestEntryPointsFollowLocation(t *testing.T) {
-	for _, inMain := range []bool{false, true} {
+func TestEntryPointsShowDisasm(t *testing.T) {
+	for _, open := range []bool{false, true} {
 		ts := openedBinary(t)
 		s := ts.shell
-		panel := event.Tag(&s.subFocus)
-		if inMain {
-			ts.command(app.CmdToggleDisasmMain)
-			panel = &s.mainFocus
-		}
 		for _, c := range []struct {
 			id  app.CommandID
 			tag event.Tag
 		}{
-			{app.CmdFocusDisassembly, panel},
+			{app.CmdFocusDisassembly, &s.mainFocus},
 			{app.CmdBinaryGoto, &s.gotoInput},
 			{app.CmdBinarySearch, &s.binaryFilter},
 			{app.CmdBinaryGraph, &s.cfg.tag},
 			{app.CmdOpenBinary, nil},
 		} {
-			s.disasmFront = false
-			s.activeInspectorTab = inspectorTabStack
+			s.disasmOpen, s.disasmFront = open, false
 			ts.focus(s.editor)
 			ts.command(c.id)
-			assert.True(t, s.disasmVisible(), "main %v, %s: visible", inMain, c.id)
-			assert.Equal(t, inMain, s.disasmMain, "main %v, %s: main", inMain, c.id)
-			assert.False(t, c.tag != nil && !ts.focused(c.tag), "main %v, %s: not focused", inMain, c.id)
+			assert.True(t, s.disasmOpen && s.disasmFront, "open before %v, %s: shown", open, c.id)
+			assert.False(t, c.tag != nil && !ts.focused(c.tag), "open before %v, %s: not focused", open, c.id)
 		}
 	}
 }
@@ -255,10 +239,19 @@ func TestEntryPointsFollowLocation(t *testing.T) {
 func TestMainDisasmFocus(t *testing.T) {
 	ts := mainDisasm(t)
 	s := ts.shell
+	// With Binary Context active, Ctrl+F6 skips the unrendered lower CPU inspector.
+	for i, tag := range []event.Tag{&s.regFocus, &s.consoleFocus, &s.explorerFocus, &s.mainFocus} {
+		ts.press(key.NameF6, key.ModCtrl)
+		ts.frame()
+		require.True(t, ts.focused(tag), "Binary Context Ctrl+F6 number %d went elsewhere", i+1)
+	}
+	// With CPU Inspector active, Ctrl+F6 visits all five panels.
+	s.binaryDock.showCPU = true
+	ts.frame()
 	for i, tag := range []event.Tag{&s.regFocus, &s.subFocus, &s.consoleFocus, &s.explorerFocus, &s.mainFocus} {
 		ts.press(key.NameF6, key.ModCtrl)
 		ts.frame()
-		require.True(t, ts.focused(tag), "Ctrl+F6 number %d went elsewhere", i+1)
+		require.True(t, ts.focused(tag), "CPU Inspector Ctrl+F6 number %d went elsewhere", i+1)
 	}
 	d := ts.ctrl.Snapshot().Analysis.Listing
 	ts.ctrl.SelectInsn(insnWith(t, d, "call") - 1)
@@ -274,9 +267,8 @@ func TestMainDisasmFocus(t *testing.T) {
 func TestMainDisasmPanelKeys(t *testing.T) {
 	ts := presetShell(t, "gdb")
 	s := ts.shell
-	s.activeInspectorTab = inspectorTabDisasm
 	startStoppedWithRichSnap(t, ts, liveSnap(0x401005))
-	ts.command(app.CmdToggleDisasmMain)
+	ts.command(app.CmdFocusDisassembly)
 	n := ts.dbg.steps.Load()
 	ts.press("I", 0)
 	waitUntilTrue(t, "a step from the main panel", func() bool { ts.frame(); return ts.dbg.steps.Load() == n+1 })
@@ -309,7 +301,7 @@ func TestGraphInMain(t *testing.T) {
 	} {
 		end()
 		ts.settle()
-		require.True(t, s.disasmMain, "main")
+		require.True(t, s.disasmOpen, "main")
 		require.True(t, s.disasmFront, "front")
 		require.True(t, ts.focused(&s.mainFocus), "focused")
 	}
@@ -317,9 +309,10 @@ func TestGraphInMain(t *testing.T) {
 
 func TestShowingDisasmClosesFindBar(t *testing.T) {
 	ts := openedBinary(t)
+	ts.shell.showSource()
 	ts.shell.findBar.OpenFind("x")
 	ts.frame()
-	ts.command(app.CmdToggleDisasmMain)
+	ts.command(app.CmdFocusDisassembly)
 	require.False(t, ts.shell.findBar.Open(), "the find bar stays open behind the disassembly")
 }
 
@@ -331,7 +324,7 @@ func TestDisasmTabScrollsIntoView(t *testing.T) {
 	}
 	ts.w, ts.h = 900, 650
 	ts.frame()
-	ts.command(app.CmdToggleDisasmMain)
+	ts.command(app.CmdFocusDisassembly)
 	require.Contains(t, labels(&ts.router), "Disassembly", "the Disassembly tab is off screen")
 }
 
@@ -357,7 +350,7 @@ func workspaceDisasm(t *testing.T) (*testShell, string) {
 		}
 	}
 	ts.frame()
-	ts.command(app.CmdToggleDisasmMain)
+	ts.command(app.CmdFocusDisassembly)
 	opened := ts.ctrl.Snapshot()
 	require.Len(t, opened.Tabs, 2)
 	require.Equal(t, "a.s", opened.ActiveTabID, "active tab")
@@ -443,8 +436,8 @@ func TestSourceComesToFront(t *testing.T) {
 				ts.frame()
 			}
 			s := ts.shell
-			require.False(t, s.disasmFront, "front %v, main %v", s.disasmFront, s.disasmMain)
-			require.True(t, s.disasmMain, "front %v, main %v", s.disasmFront, s.disasmMain)
+			require.False(t, s.disasmFront, "front %v, open %v", s.disasmFront, s.disasmOpen)
+			require.True(t, s.disasmOpen, "front %v, open %v", s.disasmFront, s.disasmOpen)
 			require.False(t, ts.focused(&ts.shell.mainFocus), "focus stays on the hidden disassembly")
 		})
 	}
@@ -519,7 +512,7 @@ func TestLessonStepAndFront(t *testing.T) {
 	ts, _ := newLearnTestShell(t, nil)
 	s := ts.shell
 	s.explorer.OpenLearn()
-	ts.command(app.CmdToggleDisasmMain)
+	ts.command(app.CmdFocusDisassembly)
 	ts.ctrl.StartLesson("first-steps", "first-program", "gas")
 	step := func(n int) {
 		t.Helper()
@@ -560,23 +553,20 @@ func TestLessonStepAndFront(t *testing.T) {
 }
 
 func TestDisasmStepShowsDisassembly(t *testing.T) {
-	for _, inMain := range []bool{false, true} {
+	for _, open := range []bool{false, true} {
 		ts, _ := newLearnTestShell(t, nil)
 		s := ts.shell
 		s.explorer.OpenLearn()
-		if inMain {
-			ts.command(app.CmdToggleDisasmMain)
+		if open {
+			ts.command(app.CmdFocusDisassembly)
 			s.showSource()
-		} else {
-			s.activeInspectorTab = inspectorTabDisasm
 		}
 		snap := ts.ctrl.Snapshot()
 		snap.Tutorial = &app.TutorialState{Active: &app.LessonView{Title: "L", Syntax: "gas", Step: 1, FocusTarget: "disasm"}}
 
 		s.syncMainTab(snap)
-		assert.True(t, s.disasmMain, "in main before: %v", inMain)
-		assert.True(t, s.disasmFront, "in main before: %v", inMain)
-		assert.NotEqual(t, inspectorTabDisasm, s.activeInspectorTab, "the inspector shows the panel a second time")
+		assert.True(t, s.disasmOpen, "open before: %v", open)
+		assert.True(t, s.disasmFront, "open before: %v", open)
 
 		s.showSource()
 		s.syncMainTab(snap)
@@ -594,7 +584,7 @@ func TestLessonOpenedAgainShowsSource(t *testing.T) {
 	ts, _ := newLearnTestShell(t, nil)
 	s := ts.shell
 	s.explorer.OpenLearn()
-	ts.command(app.CmdToggleDisasmMain)
+	ts.command(app.CmdFocusDisassembly)
 	ts.startLesson("first-program", "Your first program") // step 0 is about the editor
 	ts.command(app.CmdFocusDisassembly)
 	s.explorer.activeTab = explorerTabFiles
@@ -615,16 +605,16 @@ func TestOldRevealDoesNotBounce(t *testing.T) {
 	if snap := ts.ctrl.Snapshot(); snap.Reveal.Seq == ts.shell.revealSeq {
 		t.Skip("the reveal was applied or dropped")
 	}
-	ts.command(app.CmdToggleDisasmMain)
+	ts.command(app.CmdFocusDisassembly)
 	for range 3 {
 		ts.frame()
 	}
 	require.True(t, ts.shell.disasmFront, "an old reveal brought the source back")
 }
 
-func TestShowSourceWhenDocked(t *testing.T) {
+func TestCtrlTabKeepsFindBarFocus(t *testing.T) {
 	ts, _ := workspaceDisasm(t)
-	ts.command(app.CmdToggleDisasmMain)
+	ts.command(app.CmdTabClose)
 	ts.focus(ts.shell.editor)
 	ts.command(app.CmdFind)
 	in := &ts.shell.findBar.findInput
@@ -660,20 +650,20 @@ func TestTabCyclingIncludesDisasm(t *testing.T) {
 	require.True(t, ts.focused(&ts.shell.mainFocus), "cycling to the disassembly does not focus it")
 }
 
-func TestCtrlWDocks(t *testing.T) {
+func TestCtrlWClosesTabInFront(t *testing.T) {
 	ts, _ := workspaceDisasm(t)
 	ts.press("W", key.ModCtrl)
 	ts.frame()
 	n := len(ts.ctrl.Snapshot().Tabs)
-	require.False(t, ts.shell.disasmMain, "main %v, %d source tabs", ts.shell.disasmMain, n)
-	require.Equal(t, 2, n, "main %v, %d source tabs", ts.shell.disasmMain, n)
-	ts.command(app.CmdToggleDisasmMain)
+	require.False(t, ts.shell.disasmOpen, "open %v, %d source tabs", ts.shell.disasmOpen, n)
+	require.Equal(t, 2, n, "open %v, %d source tabs", ts.shell.disasmOpen, n)
+	ts.command(app.CmdFocusDisassembly)
 	ts.clickLabel("a.s", 0)
 	ts.press("W", key.ModCtrl)
 	ts.frame()
 	n = len(ts.ctrl.Snapshot().Tabs)
-	require.True(t, ts.shell.disasmMain, "source in front: main %v, %d source tabs", ts.shell.disasmMain, n)
-	require.Equal(t, 1, n, "source in front: main %v, %d source tabs", ts.shell.disasmMain, n)
+	require.True(t, ts.shell.disasmOpen, "source in front: open %v, %d source tabs", ts.shell.disasmOpen, n)
+	require.Equal(t, 1, n, "source in front: open %v, %d source tabs", ts.shell.disasmOpen, n)
 }
 
 func TestEscapeInMainDisasm(t *testing.T) {
@@ -698,25 +688,24 @@ func TestEscapeInMainDisasm(t *testing.T) {
 	require.True(t, ts.focused(&s.mainFocus), "from the graph: view %d, front %v", s.binaryView, s.disasmFront)
 	escape()
 	require.False(t, s.disasmFront, "from the listing: front")
-	require.True(t, s.disasmMain, "from the listing: main")
+	require.True(t, s.disasmOpen, "from the listing: open")
 	require.True(t, ts.focused(s.editor), "from the listing: editor focused")
 }
 
-// Open in main takes room from the inspector's strip when Disasm is chosen.
 func TestActiveInspectorTabStaysVisible(t *testing.T) {
 	for _, w := range []int{900, 1280} {
 		ts := newTestShell(t, nil)
 		ts.w, ts.h = w, 650
 		ts.frame()
-		ts.shell.activeInspectorTab = inspectorTabDisasm
+		ts.shell.activeInspectorTab = inspectorTabWatch
 		for range 4 {
 			ts.frame()
 		}
 		pos := ts.shell.inspectorTabs.Position
-		i := int(inspectorTabDisasm)
-		assert.GreaterOrEqual(t, i, pos.First, "%d px: the Disasm tab is cut or off screen: %+v", w, pos)
-		assert.Less(t, i, pos.First+pos.Count, "%d px: the Disasm tab is cut or off screen: %+v", w, pos)
-		assert.False(t, i == pos.First+pos.Count-1 && pos.OffsetLast < 0, "%d px: the Disasm tab is cut or off screen: %+v", w, pos)
+		i := int(inspectorTabWatch)
+		assert.GreaterOrEqual(t, i, pos.First, "%d px: the Watch tab is cut or off screen: %+v", w, pos)
+		assert.Less(t, i, pos.First+pos.Count, "%d px: the Watch tab is cut or off screen: %+v", w, pos)
+		assert.False(t, i == pos.First+pos.Count-1 && pos.OffsetLast < 0, "%d px: the Watch tab is cut or off screen: %+v", w, pos)
 	}
 }
 
@@ -736,27 +725,19 @@ func TestFocusSurvivesContentChange(t *testing.T) {
 	}
 	for name, start := range starts {
 		for end, change := range changes {
-			for _, inMain := range []bool{true, false} {
-				if end == "palette" && !inMain {
-					continue // the palette hands the focus to the source
+			t.Run(name+"/"+end, func(t *testing.T) {
+				ts := mainDisasm(t)
+				start(t, ts)
+				ts.settle()
+				change(t, ts)
+				ts.settle()
+				require.True(t, ts.focused(&ts.shell.mainFocus), "focus lost")
+				if end == "session" {
+					ts.press(key.NameDownArrow, 0)
+					ts.settle()
+					wantLive(t, ts, 0x401006)
 				}
-				t.Run(fmt.Sprintf("%s/%s/main=%v", name, end, inMain), func(t *testing.T) {
-					ts := mainDisasm(t)
-					if !inMain {
-						ts.command(app.CmdToggleDisasmMain)
-					}
-					start(t, ts)
-					ts.settle()
-					change(t, ts)
-					ts.settle()
-					require.True(t, ts.focused(ts.shell.disasmTag()), "focus lost")
-					if end == "session" {
-						ts.press(key.NameDownArrow, 0)
-						ts.settle()
-						wantLive(t, ts, 0x401006)
-					}
-				})
-			}
+			})
 		}
 	}
 }
@@ -806,26 +787,21 @@ func TestContentChangeRequestsFrame(t *testing.T) {
 func TestOpenBinaryButton(t *testing.T) {
 	const label = "Open Binary…"
 	exe := buildCFGBinary(t)
-	for _, inMain := range []bool{false, true} {
-		for held := range 4 { // frames between press and release
-			ts := newTestShell(t, nil)
-			answerDialog(ts.shell.explorer, exe, nil)
-			ts.shell.activeInspectorTab = inspectorTabDisasm
-			if inMain {
-				ts.command(app.CmdToggleDisasmMain)
-			}
-			ts.settle()
-			ts.heldFrames = held
-			ts.clickLabel(label, 0)
-			waitUntilTrue(t, "picked file listed", func() bool {
-				ts.frame()
-				a := ts.ctrl.Snapshot().Analysis
-				return a.Opened && a.Path == exe && a.Listing != nil
-			})
-			ts.settle()
-			assert.True(t, ts.shell.disasmVisible(), "main %v, held %d: disassembly visible", inMain, held)
-			assert.True(t, ts.focused(ts.shell.disasmTag()), "main %v, held %d: disassembly focused", inMain, held)
-		}
+	for held := range 4 { // frames between press and release
+		ts := newTestShell(t, nil)
+		answerDialog(ts.shell.explorer, exe, nil)
+		ts.shell.showDisasm()
+		ts.settle()
+		ts.heldFrames = held
+		ts.clickLabel(label, 0)
+		waitUntilTrue(t, "picked file listed", func() bool {
+			ts.frame()
+			a := ts.ctrl.Snapshot().Analysis
+			return a.Opened && a.Path == exe && a.Listing != nil
+		})
+		ts.settle()
+		assert.True(t, ts.shell.disasmFront, "held %d: disassembly visible", held)
+		assert.True(t, ts.focused(&ts.shell.mainFocus), "held %d: disassembly focused", held)
 	}
 
 	ts := openedBinary(t)
@@ -861,7 +837,7 @@ func TestOpenBinaryPickerOutcomes(t *testing.T) {
 		for held := range 4 {
 			ts := newTestShell(t, nil)
 			answerDialog(ts.shell.explorer, "", err)
-			ts.shell.activeInspectorTab = inspectorTabDisasm
+			ts.shell.showDisasm()
 			ts.settle()
 			ts.heldFrames = held
 			ts.clickLabel("Open Binary…", 0)
@@ -883,4 +859,42 @@ func TestOpenBinaryPickerStartsInWorkspace(t *testing.T) {
 	asked := answerDialog(ts.shell.explorer, "", filedialog.ErrCanceled)
 	ts.command(app.CmdOpenBinary)
 	require.Equal(t, ts.ctrl.Snapshot().WorkspaceRoot, (<-asked).Dir)
+}
+
+func TestMainDisasmConsolidatedHeader(t *testing.T) {
+	ts := mainDisasm(t)
+	ts.w, ts.h = 1600, 900
+	ts.command(app.CmdBinaryGraph)
+	waitGraph(t, ts.ctrl)
+	ts.settle()
+
+	nodes := ts.router.AppendSemantics(nil)
+	boundsOf := func(label string) (image.Rectangle, bool) {
+		for _, n := range nodes {
+			if n.Desc.Label == label {
+				return n.Desc.Bounds, true
+			}
+		}
+		return image.Rectangle{}, false
+	}
+
+	tabB, ok := boundsOf("Disassembly")
+	require.True(t, ok, "Disassembly tab")
+	copyB, ok := boundsOf("Copy")
+	require.True(t, ok, "Copy button")
+	assert.InDelta(t, tabB.Min.Y, copyB.Min.Y, 6, "Copy should sit on the tab strip row")
+
+	// Row 1 merges binary metadata, view tabs, and flavor toggle.
+	listingB, ok := boundsOf("Listing")
+	require.True(t, ok, "Listing view tab")
+	flavorB, ok := boundsOf("Flavor: Intel")
+	require.True(t, ok, "Flavor button")
+	assert.InDelta(t, listingB.Min.Y, flavorB.Min.Y, 6, "View tabs and Flavor should share Row 1")
+
+	// Row 2 merges Go-to/Back/Forward with Graph controls when wide.
+	fitB, ok := boundsOf("Fit")
+	require.True(t, ok, "Fit button")
+	pctB, ok := boundsOf("100%")
+	require.True(t, ok, "Zoom readout")
+	assert.InDelta(t, fitB.Min.Y, pctB.Min.Y, 6, "Zoom percentage and Fit should share Row 2")
 }

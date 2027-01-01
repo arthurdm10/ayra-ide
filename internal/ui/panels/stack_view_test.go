@@ -83,20 +83,20 @@ func TestBuildStackRows(t *testing.T) {
 		rows := buildStackRows(&d)
 		assert.Equal(t, []string{
 			"factorial | current |",
-			"[rsp+0x00] | local | ← rsp",
-			"[rsp+0x08] | saved rbx | ← rbp",
-			"[rsp+0x10] | pushed rdi |",
-			"[rsp+0x18] | returns to main+0x12 |",
+			"rsp+0x00 | local | ← rsp",
+			"rsp+0x08 | saved rbx | ← rbp",
+			"rsp+0x10 | pushed rdi |",
+			"rsp+0x18 | returns to main+0x12 |",
 			"called through a pointer | caller |",
-			"[rsp+0x20] | unknown |",
-			"[rsp+0x28] | returns to 0x7f0000001234 |",
+			"rsp+0x20 | unknown |",
+			"rsp+0x28 | returns to 0x7f0000001234 |",
 			"factorial | caller |",
-			"[rsp+0x30] | saved rbx, changed since the last stop |",
-			"[rsp+0x38] | local |",
+			"rsp+0x30 | saved rbx, changed since the last stop |",
+			"rsp+0x38 | local |",
 			"… 480 bytes not shown |  |",
-			"[rsp+0x220] | OVERWRITTEN, was main+0x12 at the last stop |",
+			"rsp+0x220 | OVERWRITTEN, was main+0x12 at the last stop |",
 			"_start | caller |",
-			"[rsp+0x228] | argc |",
+			"rsp+0x228 | argc |",
 			"Frames: more calls not shown |  |",
 		}, rowTexts(rows))
 
@@ -119,7 +119,7 @@ func TestBuildStackRows(t *testing.T) {
 		d.Stack[1].Symbol = "helper"
 		rows := buildStackRows(&d)
 		assert.Equal(t, []string{
-			"Frames: no symbols for this code |  |", "[rsp+0x00] |  |", "[rsp+0x08] |  |", "[rsp+0x10] |  |",
+			"Frames: no symbols for this code |  |", "rsp+0x00 |  |", "rsp+0x08 |  |", "rsp+0x10 |  |",
 		}, rowTexts(rows))
 		assert.Contains(t, rows[2].symbol, "<helper>")
 		assert.Equal(t, -1, rows[2].frame)
@@ -131,13 +131,13 @@ func TestBuildStackRows(t *testing.T) {
 		d.Frames = []debug.CallFrame{{Func: "_start", Low: slotAddr(0), ReturnSlot: slotAddr(0), Outermost: true,
 			Slots: frameSlots(0, debug.SlotLabel{Kind: debug.SlotArgc})}}
 		assert.Equal(t, []string{
-			"_start | current |", "[rsp+0x00] | argc | ← rsp, rbp", "[rsp+0x08] |  |", "[rsp+0x10] |  |",
+			"_start | current |", "rsp+0x00 | argc | ← rsp, rbp", "rsp+0x08 |  |", "rsp+0x10 |  |",
 		}, rowTexts(buildStackRows(&d)))
 
 		// The program popped argc.
 		d.Frames[0].ReturnSlot, d.Frames[0].Slots = d.RSP-8, nil
 		assert.Equal(t, []string{
-			"_start | current |", "[rsp+0x00] |  | ← rsp, rbp", "[rsp+0x08] |  |", "[rsp+0x10] |  |",
+			"_start | current |", "rsp+0x00 |  | ← rsp, rbp", "rsp+0x08 |  |", "rsp+0x10 |  |",
 		}, rowTexts(buildStackRows(&d)))
 	})
 
@@ -147,7 +147,7 @@ func TestBuildStackRows(t *testing.T) {
 		d.Frames = []debug.CallFrame{{Func: "f", Low: stackBase + 2, ReturnSlot: stackBase + 2, ReturnAddr: 0x401005, ReturnSym: "_start+0x5",
 			Slots: []debug.SlotLabel{{Addr: stackBase + 2, Value: 0x401005, Kind: debug.SlotReturn}}}}
 		rows := buildStackRows(&d)
-		assert.Equal(t, []string{"f | current |", "… 2 bytes not shown |  |", "[rsp+0x02] | returns to _start+0x5 |"}, rowTexts(rows))
+		assert.Equal(t, []string{"f | current |", "… 2 bytes not shown |  |", "rsp+0x02 | returns to _start+0x5 |"}, rowTexts(rows))
 		assert.Equal(t, uint64(0x401005), rows[2].value)
 		assert.Equal(t, -1, rows[2].slot)
 	})
@@ -167,7 +167,7 @@ func TestStackTabShowsFrames(t *testing.T) {
 		ts.settle()
 		drawn := strings.Join(labels(&ts.router), "\n")
 		for _, want := range []string{
-			"factorial", "current", "caller", "local  ← rsp", "saved rbx  ← rbp", "returns to main+0x12",
+			"factorial", "CURRENT", "CALLER", "local  ← rsp", "saved rbx  ← rbp", "returns to main+0x12",
 			"called through a pointer", "… 480 bytes not shown", "OVERWRITTEN, was main+0x12 at the last stop",
 		} {
 			assert.Contains(t, drawn, want, id)
@@ -178,7 +178,7 @@ func TestStackTabShowsFrames(t *testing.T) {
 	for _, value := range []uint64{1, 7, 0x4141414141414141} {
 		ts.shell.activeInspectorTab = inspectorTabStack
 		ts.settle()
-		ts.clickLabel(fmt.Sprintf("0x%016X", value), 0)
+		ts.clickLabel(fmt.Sprintf("0x%X", value), 0)
 		assert.Equal(t, inspectorTabMemory, ts.shell.activeInspectorTab)
 		assert.Equal(t, fmt.Sprintf("0x%x", value), ts.shell.memInput.Text())
 	}
@@ -187,7 +187,7 @@ func TestStackTabShowsFrames(t *testing.T) {
 // With no room beside the value, a label goes under it instead of wrapping letter
 // by letter.
 func TestStackTabNarrow(t *testing.T) {
-	for scale, under := range map[float32]bool{1: false, 1.5: true, 2.5: true} {
+	for scale, under := range map[float32]bool{1: false, 1.5: false, 2.5: true} {
 		ts := newTestShell(t, func(c *config.Config) { c.Accessibility.UIScale = scale })
 		snap := framedSnap()
 		snap.Line, snap.RIP = 1, 0x401000
@@ -199,8 +199,8 @@ func TestStackTabNarrow(t *testing.T) {
 			require.GreaterOrEqual(t, i, 0, "no %q on screen", text)
 			return nodes[i].Desc.Bounds.Min.Y
 		}
-		value, line := top("0x0000000000000003"), ts.lineHeight()
-		assert.Equal(t, under, top("pushed rdi") > top("0x0000000000000002")+line/2, "scale %v", scale)
+		value, line := top("0x3"), ts.lineHeight()
+		assert.Equal(t, under, top("pushed rdi") > top("0x2")+line/2, "scale %v", scale)
 		assert.Less(t, top("called through a pointer")-value, 9*line, "scale %v", scale)
 	}
 }
@@ -216,7 +216,7 @@ func (ts *testShell) stackTextWidth(text string) int {
 
 // A label must not take the room of what the value points at.
 func TestStackTabLabelLeavesRoomForSymbols(t *testing.T) {
-	const saved, over, chain = "  <message>", "  <print_secret>", ` [stack] → "a text of some length"`
+	const saved, over, chain = "  <message>", "  <print_secret>", ` → "a text of some length" [stack]`
 	snap := framedSnap()
 	snap.Line, snap.RIP = 1, 0x401000
 	snap.Stack[1].Symbol, snap.Stack[1].Class = "message", "data"
@@ -365,7 +365,7 @@ func TestStackGuardButtonLeavesRoom(t *testing.T) {
 	snap.Line, snap.RIP = 1, 0x401000
 	snap.Stack[1] = debug.StackSlot{Address: slotAddr(1), Value: 1, Symbol: "message", Class: "stack",
 		Chain: []debug.TelescopeHop{{Address: 2, ASCII: "a text of some length"}}}
-	chain := snap.Stack[1].TelescopeText()
+	chain := stackChain(snap.Stack[1])
 	for _, size := range []struct {
 		width int
 		scale float32
@@ -388,8 +388,8 @@ func TestStackGuardButtonLeavesRoom(t *testing.T) {
 				require.GreaterOrEqual(t, i, 0, "no %q on screen", text)
 				return nodes[i].Desc.Bounds
 			}
-			for _, text := range []string{"0x0000000000000001", "saved rbx  ← rbp", "returns to main+0x12", "Guard"} {
-				assert.GreaterOrEqual(t, bounds(text).Dx(), min(ts.stackTextWidth(text), bounds("0x0000000000000001").Dx()), text)
+			for _, text := range []string{"0x1", "saved rbx  ← rbp", "returns to main+0x12", "Guard"} {
+				assert.GreaterOrEqual(t, bounds(text).Dx(), min(ts.stackTextWidth(text), bounds("0x1").Dx()), text)
 			}
 			places := func() (out []image.Point) {
 				from := bounds("local  ← rsp").Min // the toolbar above can change its height
@@ -434,4 +434,12 @@ func TestGuardBanner(t *testing.T) {
 	ts.ctrl.HistoryStepBack()
 	ts.frame()
 	assert.Equal(t, 1, countLabel(ts, "Return address of copy overwritten"), "history")
+}
+
+// The kind of memory comes after what a slot points at, where a narrow pane cuts it.
+func TestStackChain(t *testing.T) {
+	text := debug.StackSlot{Value: 2, Class: "stack", Chain: []debug.TelescopeHop{{Address: 2, ASCII: "PATH=/bin"}}}
+	assert.Equal(t, ` → "PATH=/bin" [stack]`, stackChain(text))
+	assert.Equal(t, " [code]", stackChain(debug.StackSlot{Value: 2, Class: "code"}))
+	assert.Empty(t, stackChain(debug.StackSlot{Value: 2}))
 }

@@ -32,7 +32,7 @@ func (s *Shell) openTrace(gtx layout.Context, snap app.StateSnapshot) {
 			s.traceSkip.SetText(strconv.Itoa(spec.Skip))
 		}
 	}
-	s.activeInspectorTab = inspectorTabTrace
+	s.showInspectorTab(inspectorTabTrace)
 	s.lastPanel = panelInspector
 	gtx.Execute(key.FocusCmd{Tag: &s.traceCols})
 }

@@ -465,12 +465,22 @@ func TestDebugToolbarFits(t *testing.T) {
 		t.Run(fmt.Sprintf("%dx%d@%v", tt.w, tt.h, tt.scale), func(t *testing.T) {
 			ts := newTestShell(t, func(c *config.Config) { c.Accessibility.UIScale = tt.scale })
 			ts.w, ts.h = tt.w, tt.h
-			startStoppedWithRichSnap(t, ts, debug.Snapshot{Line: 1, RIP: 0x401000})
+			startStoppedWithRichSnap(t, ts, debug.Snapshot{
+				Line:   1,
+				RIP:    0x401000,
+				Record: debug.RecordStatus{Mode: debug.RecordFull},
+			})
 			ts.settle()
 			window := image.Rect(0, 0, tt.w, tt.h)
-			step := ts.lastBounds("Step (F11)")
-			for _, l := range []string{"Next (F10)", "Continue (F5)", "Stop (Shift+F5)", "←Cont"} {
-				b := ts.lastBounds(l)
+			named := func(label, key string) image.Rectangle {
+				if slices.Contains(labels(&ts.router), label+key) {
+					return ts.lastBounds(label + key) // only an icon shows
+				}
+				return ts.lastBounds(label)
+			}
+			step := named("Step", " (F11)")
+			for l, key := range map[string]string{"Next": " (F10)", "Continue": " (F5)", "Stop": " (Shift+F5)", "←Cont": ""} {
+				b := named(l, key)
 				assert.True(t, b.In(window), "%s at %v is outside the window", l, b)
 				assert.InDelta(t, step.Dy(), b.Dy(), 4, "%s wraps inside its button", l)
 			}
@@ -1067,12 +1077,11 @@ func TestShellSyntaxFlavorIndicator(t *testing.T) {
 	render()
 	require.Equal(t, lang.SyntaxATT, shell.syntaxFlavor, "GAS AT&T flavor")
 
-	// 3. Cycling assembler via toolbar button to NASM -> Intel while preserving workspace file text.
-	shell.btnAsm.Click()
-	render()
-	require.Equal(t, toolchain.KindNASM, ctrl.Snapshot().Assembler, "Assembler after btnAsm click")
+	// 3. Selecting NASM in the toolbar -> Intel while preserving workspace file text.
+	chooseAssembler(shell, &router, render, 1)
+	require.Equal(t, toolchain.KindNASM, ctrl.Snapshot().Assembler, "Assembler after choosing NASM")
 	require.Equal(t, lang.SyntaxIntel, shell.syntaxFlavor, "NASM flavor")
-	require.Equal(t, attGAS, shell.editor.Text(), "btnAsm click should preserve workspace file text")
+	require.Equal(t, attGAS, shell.editor.Text(), "choosing NASM should preserve workspace file text")
 
 	// 4. Toolbar & status bar render cleanly with active flavor.
 	snap := ctrl.Snapshot()
@@ -1114,6 +1123,7 @@ func TestShellResizableSplitsLayout(t *testing.T) {
 			})
 
 			shell := NewShell(ctrl, uitheme.NewFontRegistry())
+			shell.inspectorHidden = false // it starts closed
 			defer shell.Close()
 
 			var router input.Router
@@ -1308,4 +1318,24 @@ func TestTypedQuotesStayBalanced(t *testing.T) {
 			assert.Equal(t, typed+` ""`, ts.shell.editor.Text(), "an opening quote is closed")
 		})
 	}
+}
+
+func TestConsoleSharesTheEditorColumn(t *testing.T) {
+	ts := newTestShell(t, nil)
+	assertWholeButtons(t, ts, 1280, 800, "All logs", "Program I/O", "Debugger", "Errors", "Input", "Clear")
+	clear := ts.buttonBounds("Clear")
+	assert.Less(t, clear.Max.X, ts.buttonBounds("HEX").Min.X, "the inspector runs beside the Console")
+	assert.Greater(t, ts.buttonBounds("Console").Min.X, ts.lastBounds("Search").Max.X, "the sidebar runs beside the Console")
+
+	// The smallest window wraps the filters below the tabs.
+	ts.w, ts.h = 860, 540
+	ts.settle()
+	assert.Greater(t, ts.buttonBounds("All logs").Min.Y, ts.buttonBounds("Console").Min.Y)
+	assert.Equal(t, ts.buttonBounds("All logs").Min.Y, ts.buttonBounds("Errors").Min.Y)
+	assert.LessOrEqual(t, ts.buttonBounds("Errors").Max.X, ts.buttonBounds("HEX").Min.X)
+
+	// At 250% not even that fits, so one line scrolls and the log keeps its room.
+	zoomed := memoryShell(t, 1280, 800, 2.5)
+	assert.Equal(t, zoomed.buttonBounds("Console").Min.Y, zoomed.buttonBounds("References (0)").Min.Y)
+	assert.Positive(t, zoomed.shell.consoleHeader.Position.Count, "the header scrolls")
 }

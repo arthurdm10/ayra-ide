@@ -25,6 +25,7 @@ type Analysis struct {
 	Name    string // file name for an opened binary, the document's name for a build
 	Path    string // file to read; a private copy for a build
 	Opened  bool   // opened by the user, not built here
+	OpenSeq uint64 // +1 when the user opens a binary, even the one shown, so that the UI brings it into view
 	Info    *toolchain.ELFInfo
 	Listing *toolchain.Disassembly
 	Busy    bool
@@ -202,6 +203,7 @@ func (c *Controller) OpenBinary(path string) {
 		c.an.logged = false
 		c.showTargetLocked(c.an.opened, true)
 	}
+	c.an.view.OpenSeq++
 	// Reopening may find another file: an old window could miss all of it.
 	c.an.win, c.an.nav = analysisWindow{}, nil
 	c.loadAnalysisLocked()
@@ -250,7 +252,7 @@ func (c *Controller) showTargetLocked(t analysisTarget, opened bool) {
 	if c.an.view.Listing != nil {
 		seq++
 	}
-	c.an.view = Analysis{Name: t.name, Path: t.path, Opened: opened, Seq: seq, Selected: -1, NavSeq: c.an.view.NavSeq, Err: t.err}
+	c.an.view = Analysis{Name: t.name, Path: t.path, Opened: opened, OpenSeq: c.an.view.OpenSeq, Seq: seq, Selected: -1, NavSeq: c.an.view.NavSeq, Err: t.err}
 	c.resetNavLocked()
 }
 

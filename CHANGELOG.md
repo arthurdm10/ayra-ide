@@ -6,7 +6,36 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+- Some syntax colors of Paper Light, High Contrast Dark and High Contrast Light are slightly stronger, to be readable on the rows of the disassembly.
+- The editor colors `XMMWORD`, `YMMWORD`, `ZMMWORD`, `OWORD`, `TBYTE` and `FWORD` like the other operand sizes.
+- The breakpoint dialog shows the code of the line and asks whether to stop or to log a message, with the message field only for logging. **Enabled** is a checkbox, **Remove** stands apart from **Save** and only shows for a breakpoint that exists, and the fields scroll in a short window.
+- Disabled breakpoints are grey instead of the color of active ones, in the gutter, the Debug sidebar, the Disassembly tab and beside folded lines.
+- The gutter marks a breakpoint on a line without code, which stops at the next instruction (`◒`), or never when there is none below (`⊘`). Resting the pointer on it says so.
+- The Debug sidebar shows the code of each breakpoint's line, and why one does not stop there.
+- **RIP** stays below the register list while the others scroll, on one line. Where the inspector is too short for that, it is the last row of the list as before.
+- Stack rows are shorter, so more of the text a slot points at shows: values have no leading zeros, and the kind of memory comes last.
+- Flags that are 0 are an outline, so those that are 1 stand out. Themes set its color with `flag_off_bg`.
+- The **Learn** button in the activity rail no longer shows the number of lessons.
+- The assembler is chosen from one menu in the toolbar. It lists the assemblers found on the system.
+- The debug controls share the first toolbar row, so starting a session no longer moves the code down. Where their labels do not fit, Continue, Stop and the step buttons show icons. Without room for those either, as in a small window, they keep a row of their own.
+- Resting the pointer on a debug button shows its name and key. The keys are no longer part of the labels.
+- **Catch Syscalls** is in the Debug sidebar only, and **To Syscall** and **To Call** are in the toolbar only.
+- The values noted beside the current line are highlighted only when the last step changed them. Those of an earlier pass through a loop are grey.
+- The inspector starts closed and opens with a debug session, a binary, or a lesson step that uses it. The button at the right of the toolbar opens it at any time.
+- The editor has more room for code: the gutter is narrower, and has a coverage column only when there is coverage to show.
+- When the changed values noted beside the current line do not fit after it, they are drawn over the end of its comment. Other lines show no value instead of a lone arrow.
+- **Next Panel** and **Previous Panel** pass a closed sidebar or inspector.
+- The Console sits below the editor only, so the sidebar and the inspector run the full height and show more registers and stack. In a narrow Console the log filters move to a second line.
+- **Visual overhaul toward modern workbench chrome:** added a slim left vertical **Activity Rail** (**Code**, **Debug** with active count badge, **Binary**, **Learn**, and **Prefs** at bottom) alongside a collapsible **Debug Sidebar** (**Breakpoints**, **Watchpoints**, and **Syscall Catchpoints**); replaced the Explorer's wrapping header/action bars with a single-row workspace header and **Files | Outline | Search** segmented control; unified the top toolbar with a **GAS / NASM / Clang** menu, dot-badged execution status capsule, and **Toggle Inspector** button; added leading vector icons to debug stepping controls; redesigned **RFLAGS** into stacked rounded tile cards with a subtle idle helper card and **REGISTERS** with midpoint-spaced 64-bit hex (`0x00000000 00000000`), always-dimmed leading zeros, segmented **HEX | DEC | BIN** toggle, and icon-only copy actions; switched lower inspector and Console tabs to compact underline strip tabs and capsule filter chips so all five primary inspector tabs plus **More** fit on one row at `130%` scale; and gave **Stack** headers `CURRENT`/`CALLER` pills plus a **Return-Address Guard Ready** idle card.
+- **Pane widths follow the window:** until a divider is dragged, the inspector and sidebar take the width their content needs and the editor gets the rest, instead of fixed shares.
+- **Pinned lower inspector tabs with `More` menu, focused Learn workspace, and filterable contextual Console:** pinned **Stack**, **Memory**, **SIMD**, and **Watch** in the lower inspector and moved **Trace**, **History**, and **VMMap** into a **More** menu with live activity counts; streamlined active lessons with a compact **Lessons · Lesson N/M · Files** header, adaptive editor/inspector split sizing, calm soft-tint + 3 dp gutter accent bar highlights, and visual `@anchor` concealment (toggleable via **@anchors**); and added **All logs / Program I/O / Debugger / Errors** filter chips to the Console while collapsing the idle `stdin` bar behind an **Input** toggle until a session runs or is focused.
+- **Compact Binary Analysis header, adaptive Binary Context dock, and semantic CFG:** merged **Copy** onto the **Disassembly** tab strip row; consolidated wide static binary analysis headers into two rows (context, view tabs, **Flavor**, and **Open/Close** on Row 1; Go-to, **Back/Forward**, and Graph zoom/fit/caller controls on Row 2); replaced the idle zeroed-register right dock with an adaptive **Binary Context** panel (**Overview**, **Symbols**, and **XREFs**) with a **CPU Inspector** toggle when browsing a static binary; and upgraded control-flow graphs with color- and stroke-differentiated edges (`taken` solid success, `next` dashed muted, `loop` thick warning), opaque bordered edge-label pills, a live zoom percentage readout, and an interactive corner minimap for graphs with more than 12 blocks.
+- **Higher-scannability Registers, Flags, and SIMD inspector:** dimmed leading zeros in 64-bit hex register values while keeping significant digits bright; moved `HEX`, `DEC`, and `BIN` toggles into the **REGISTERS** header row and reclaimed width from hidden columns; revealed register edit pencil icons on row hover or keyboard focus instead of repeating them on every row; collapsed `PF`/`AF` explanations in the flag-change banner behind a `+ PF/AF` toggle so register rows stay steady across steps; and aligned SIMD vector lanes into fixed-width columns under a sticky `[0]`, `[1]`, … header with per-lane delta highlighting, underline markers, previous-value sub-rows, and horizontal lane paging for wide vectors.
+- **Cleaner workbench chrome and grouped debug toolbar:** removed the duplicate **Learn** button from the top bar (it is in the activity rail), removed the duplicate assembler and syntax flavor text from the status bar, merged the editor's filename sub-bar controls (`breakpoints`, `Clear Coverage`, `Inlays`, `Save`, active syscall, and disk-conflict notice) onto the tab strip row, and moved the execution status badge from the Console header into the top toolbar so it stays visible when the Console is collapsed. The stopped debug toolbar is now grouped into four divider-separated clusters (`Continue / Stop`, stepping, event navigation, and recording/reverse).
+
 ### Added
+- **Syntax colors in the Disassembly tab:** instructions, symbols and strings in the listing, the control-flow graph and the live disassembly have the colors of the editor.
 - **Watched values:** the Watch tab lists registers, flags and memory of your choice and reads them again at every stop, as a signed, unsigned or hex number, a string, or an array. Values that changed since the stop before are marked with `*` and a color. An entry that cannot be read says why without affecting the others, and expressions that assign or call a function are refused. The list is saved for each folder. See [Watched values](docs/debugging.md#watched-values).
 - **Registers say what they point at:** the symbol, the kind of memory and the text stored there, in a card on hover or keyboard focus, and beside the value when the inspector is wide enough. The card of a register in the editor shows it too. See [Debugging](docs/debugging.md#inspecting-and-editing-a-paused-program).
 - **System calls are explained:** when the program is paused on `syscall`, with or without Catch Syscalls, a banner names the call and shows its arguments as descriptors, flag and signal names, `fcntl` and `futex` operations, paths and text. On `call` it lists the six registers for integer arguments. Both also work in History and in replays. See [Debugging](docs/debugging.md#what-a-call-is-given).
@@ -16,7 +45,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The card of a breakpoint says how to give it a condition, and the breakpoint dialog, now in the middle of the window, says what to write there.
 - **Scrollbars in the editor**, vertical and horizontal, each shown only when there is something to scroll.
 - The breakpoint dialog warns when a condition or log message names a register in a way GDB does not read, such as `rcx` without its `$`, also while no program is paused. Such a breakpoint used to be dropped with only a line in the Console.
-- **The Disasm tab shows where a breakpoint goes:** a hollow ring on the selected row, and on the row whose first column is under the pointer. Breakpoints there have the same markers as in the editor.
+- **The Disassembly tab shows where a breakpoint goes:** a hollow ring on the selected row, and on the row whose first column is under the pointer. Breakpoints there have the same markers as in the editor.
 - **Breakpoints with a condition, skip count or log message** have their own marker, a dot with a bar cut out of it. See [Gutter markers](docs/shortcuts.md#gutter-markers).
 - **Breakpoints are easier to place:** a hollow ring marks where one would go, on the caret's line and on the line under the pointer, and a click on a line number now toggles a breakpoint too. See [Gutter markers](docs/shortcuts.md#gutter-markers).
 - **Installation guide** for Ubuntu, Debian, Fedora and Arch Linux, written so that an AI agent can follow it for you. See [Installation](docs/install.md).
@@ -58,16 +87,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Numbers and bits**, a second lesson pack in the Learn tab: "Signed or unsigned?", "Changing size", "Masks and shifts" and "Division and rdx", then three practice exercises adapted from Exercism: leap year, counting 1 bits and Collatz steps. The lesson list now has a heading above each pack.
 - Clang as a third assembler for GAS-syntax sources: choose it with **Switch Assembler**, `"assembler": "clang"` or `--assembler clang`. A Clang build warns about constants such as `len = . - msg` that Clang reads as a memory address where GAS uses the number. `--doctor` lists `clang` as optional. Switching between GAS and Clang, or opening a GAS template while Clang is active, keeps your scratch tabs. See `docs/configuration.md`.
 - Trace table: **Trace This Line…** (`Ctrl+Shift+F9`, `debug.traceLine`) fills the new **Trace** tab with one row for each time the program reaches a line, showing the registers, flags and memory you name (`rcx, rax, [rsi], ZF`) without stopping it. See `docs/debugging.md`.
-- Disassembly in the main panel: **Open in main** (`view.toggleDisasmMain`) moves the whole Disasm panel, static or live, to a **Disassembly** tab after the source tabs, with the inspector free for Stack or Memory. **Dock**, the tab's close icon or `Ctrl+W` moves it back. While it is in front, `F9`, Run to Cursor and Set Next Instruction act on the selected instruction, and `Ctrl+F` searches a static listing.
+- Disassembly in the main panel: the **Disassembly** tab, static or live, comes after the source tabs, with the inspector free for Stack or Memory. Its close icon or `Ctrl+W` closes it. While it is in front, `F9`, Run to Cursor and Set Next Instruction act on the selected instruction, and `Ctrl+F` searches a static listing.
 - The live disassembly has a selected instruction, moved by a click or `Up` / `Down` and reset to the current instruction at each stop.
 - Debug Binary: run an opened x86-64 executable or PIE under GDB, stripped or not, from the button under the listing's header or `binary.debug`, after confirming (Ayra IDE does not sandbox it). It asks again when the file's size or modification time changes. Breakpoints on listing rows, an arrow on the current instruction in the listing and the graph, run to and set next instruction, and the live GDB window outside the file.
-- Control-flow graph: the **Graph** view of the static Disasm tab (`Show Control-Flow Graph`, `binary.graph`) draws the function around the selection, with pan, zoom and keyboard navigation. `Ctrl+G` `main` also works in a stripped program when `main` can be inferred. See `docs/binary-analysis.md`.
+- Control-flow graph: the **Graph** view of the static Disassembly tab (`Show Control-Flow Graph`, `binary.graph`) draws the function around the selection, with pan, zoom and keyboard navigation. `Ctrl+G` `main` also works in a stripped program when `main` can be inferred. See `docs/binary-analysis.md`.
 - Cross-references and search in the static disassembly: the **References** view lists what calls, jumps or refers to the selected instruction, and `Search Disassembly…` (`binary.search`) finds instruction text or a byte pattern (`hex:0f ?? 05`). See `docs/binary-analysis.md`.
-- Static disassembly: while no debug session is active, the Disasm tab lists your last build or an opened binary (the **Open Binary…** button in the tab, which shows the system's file dialog, `Close Binary`) with labels, symbols and opcodes. Copy Panel copies up to 10,000 instructions around the selection. See `docs/binary-analysis.md`.
-- Binary overview, symbols and strings: a view strip in the static Disasm tab shows the file type, linkage, needed libraries, build ID and PIE / NX / RELRO / canary, and filterable symbol, import and string lists that jump to the listing. Referenced strings appear beside their instructions.
+- Static disassembly: while no debug session is active, the Disassembly tab lists your last build or an opened binary (the **Open Binary…** button in the tab, which shows the system's file dialog, `Close Binary`) with labels, symbols and opcodes. Copy Panel copies up to 10,000 instructions around the selection. See `docs/binary-analysis.md`.
+- Binary overview, symbols and strings: a view strip in the static Disassembly tab shows the file type, linkage, needed libraries, build ID and PIE / NX / RELRO / canary, and filterable symbol, import and string lists that jump to the listing. Referenced strings appear beside their instructions.
 - Disassembly navigation: `Ctrl+G` goes to a symbol or address, `Enter` or `→` follows a call, jump or reference, `Alt+Left` / `Alt+Right` go back and forward, `Up` / `Down` move the selection, and a partial listing continues to any address.
 - `ayra-ide --disasm FILE`: disassembles an ELF file, or a source after building it, as JSON or text (`--syntax intel|att`, `--symbol NAME`) without a window or running it.
-- Opening an ELF file (`ayra-ide /bin/ls`, or from the file tree) disassembles it with `objdump` instead of loading it as text, and logs its instruction count; shows its listing in the Disasm tab.
+- Opening an ELF file (`ayra-ide /bin/ls`, or from the file tree) disassembles it with `objdump` instead of loading it as text, and logs its instruction count; shows its listing in the Disassembly tab.
 - `--doctor` checks for `objdump` (binutils), required by the binary analysis features.
 - Run Through This Line (`Ctrl+Enter`, `debug.runThroughLine`): builds and relaunches the program, runs to the instruction at or below the caret, and steps over it once. Also adds `New Scratchpad` (`scratchpad.new`) with `gas-scratch` and `nasm-scratch` starter templates.
 - Beginner-mistake build warnings: flags code that runs past the last instruction of `.text` without an exit or unconditional transfer, and straight-line reads of `rcx`/`r11` overwritten by `syscall`.
@@ -204,12 +233,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Record and Replay is now also verified with rr 5.7.0 and GDB 15.1, and with rr 5.9.0 and GDB 17.1.
 
 ### Removed
-- The `x86-64` label next to the name in the top bar.
 - The `+` button at the end of the editor tabs. Use **New Scratch Tab** (`Ctrl+N`).
+- The disassembly in the lower inspector. It is now only the **Disassembly** tab of the main panel, which the **Binary** icon, `Ctrl+Alt+D` or opening a binary shows.
 - The **Zebra** button above the registers. **Toggle Zebra Striping** stays in the Command Palette.
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- `Tab` did not leave the control-flow graph in the main panel.
+- The code moved sideways when scrolling past line 1000.
+- A long binary name pushed the view tabs and the close button out of the disassembly header.
+- At high zoom, a slightly taller window could show fewer register or memory rows, or none, in the inspector.
+- Following a jump in a short disassembly pane could leave its destination out of view.
+- The console input field ran past the right edge of the window.
+- The sidebar stayed wide after leaving the **Learn** tab.
 - `--doctor` no longer reports a tool as `BROKEN` when its first start takes more than five seconds, as Clang's can after a boot. A version command now has 30 seconds.
 - A command typed in the GDB console that would make GDB wait for more lines (such as `define`, `commands`, `if` or a bare `python`) is refused, with a message that says to load it with `source`. It used to break the debug session.
 - With one folder open in two windows, saving the breakpoints and watched values of one no longer overwrites those of the other.
@@ -217,8 +253,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Renaming a NASM macro that is named like an instruction also renames calls from one overload to another, and leaves alone what no overload takes, such as `push rax` beside a two-parameter `push` macro.
 - The signature hint no longer covers the line being typed, and it is hidden while the caret is in a comment.
 - Undoing two or more formats or renames in a row no longer leaves text selected, which the next key typed would have replaced.
-- A disabled breakpoint looked unset in the live Disasm tab, where a click then deleted it with its condition and log message. It now has its marker.
-- Breakpoints and text on the current instruction's row in the Disasm tab are easier to see in the dark themes.
+- A disabled breakpoint looked unset in the live Disassembly tab, where a click then deleted it with its condition and log message. It now has its marker.
+- Breakpoints and text on the current instruction's row in the Disassembly tab are easier to see in the dark themes.
 - Resting the pointer on the editor's gutter shows the full build message and the breakpoint's condition, skip count and log message, as the documentation said it did.
 - Breakpoints and other gutter markers on the caret's line and the paused line are no longer faded, which made them hard to see in the high-contrast themes.
 - The highlight of the paused line in the editor is darker in the dark themes, where it made the text on it hard to read.
@@ -244,7 +280,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Run to Cursor** and **Step Out** that stop early at another breakpoint no longer leave a breakpoint behind.
 - `Interrupt` works after `run` or `start` typed in the GDB console, and after a resume right behind an edit of a register, a flag or memory.
 - A log that GDB cannot print in a thread other than the first pauses the program there instead of leaving the session running forever.
-- `delete` and `clear` typed in the GDB console also remove the breakpoints from the editor and the Disasm tab, which kept showing them. Deleted watchpoints no longer count toward the limit of 4, and a breakpoint set again works.
+- `delete` and `clear` typed in the GDB console also remove the breakpoints from the editor and the Disassembly tab, which kept showing them. Deleted watchpoints no longer count toward the limit of 4, and a breakpoint set again works.
 - The Stack and Memory views no longer show the bytes of a later address where the memory is not mapped.
 - The current line is found in source files with characters such as `É` in their path, and console text with such characters or escape sequences is shown correctly.
 - Constants defined with `equ` or `.set` keep their value in a position-independent program and no longer label code addresses on the stack.
@@ -438,7 +474,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A build whose binary could not be copied for analysis keeps showing the error.
 - A click on a reference or search hit goes to the right one of two sections with the same name.
 - A breakpoint can be set where a debugged binary stopped far from the nearest symbol.
-- The Disasm tab no longer says `Outside <name>` when the program is inside a file that is not listed.
+- The Disassembly tab no longer says `Outside <name>` when the program is inside a file that is not listed.
 - A listing of an object file that starts inside an instruction is no longer taken for verified because another section has a symbol at that address.
 - The ABI checker stayed off after a Continue until the program was back in `_start` or `main`. It resumes at the next stepped `call`.
 - Step Out from a breakpoint on `pushf`, `popf` or `iretq` left the trap flag set.
@@ -448,5 +484,5 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A custom theme on a slow disk no longer delays a frame when settings change.
 - A find bar replacement or breakpoint click made just before a tab switch no longer hits another place when that file was reloaded meanwhile.
 - A failed `ASSERT` that shares a stop with another breakpoint is reported also when a directive such as `.align`, a conditional or a macro definition stands between it and its instruction.
-- The Disasm tab marks every address of a breakpoint on a line that several functions include.
+- The Disassembly tab marks every address of a breakpoint on a line that several functions include.
 - A step of zero instructions typed in the GDB console, such as `stepi 0`, is one stop instead of two.

@@ -1,6 +1,7 @@
 package debug
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/hex"
@@ -145,6 +146,42 @@ func DecodeSIMDLanes(data []byte, format SIMDFormat) []string {
 		}
 	}
 	return out
+}
+
+// SIMDLaneCount returns the number of lanes of format in a width-byte vector
+// register, or 0 for an unknown format or non-positive width.
+func SIMDLaneCount(width int, format SIMDFormat) int {
+	if width <= 0 {
+		return 0
+	}
+	laneBytes, err := simdLaneBytes(format)
+	if err != nil || width < laneBytes {
+		return 0
+	}
+	return width / laneBytes
+}
+
+// SIMDLaneChanged reports whether lane in r changed relative to r.PrevBytes
+// under format. When r.Changed is true but PrevBytes is shorter than the lane
+// (for example, synthetic snapshots without prior bytes), every valid lane is
+// treated as changed.
+func SIMDLaneChanged(r SIMDRegister, format SIMDFormat, lane int) bool {
+	if !r.Changed || lane < 0 {
+		return false
+	}
+	laneBytes, err := simdLaneBytes(format)
+	if err != nil {
+		return false
+	}
+	start := lane * laneBytes
+	end := start + laneBytes
+	if end > len(r.Bytes) {
+		return false
+	}
+	if end > len(r.PrevBytes) {
+		return true
+	}
+	return !bytes.Equal(r.Bytes[start:end], r.PrevBytes[start:end])
 }
 
 // EncodeSIMDLaneExpr builds a GDB expression that writes one SIMD lane using

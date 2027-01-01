@@ -68,7 +68,13 @@ func FormatRegisterValue(v uint64, fmtMode RegisterFormat) string {
 		}
 		return b.String()
 	default:
-		return fmt.Sprintf("0x%016X", v)
+		const digits = "0123456789ABCDEF"
+		buf := [18]byte{'0', 'x'}
+		for i := len(buf) - 1; i > 1; i-- {
+			buf[i] = digits[v&0xF]
+			v >>= 4
+		}
+		return string(buf[:])
 	}
 }
 

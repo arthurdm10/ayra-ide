@@ -237,7 +237,7 @@ func TestCFGViewKeys(t *testing.T) {
 	ts.frame()
 	require.Equal(t, viewListing, ts.shell.binaryView, "Escape")
 	require.Equal(t, call, selected(), "Escape")
-	require.True(t, ts.focused(&ts.shell.subFocus), "Escape")
+	require.True(t, ts.focused(&ts.shell.mainFocus), "Escape")
 	require.Nil(t, ts.ctrl.Snapshot().Analysis.Graph, "a graph is still kept with the view closed")
 
 	ts.shell.paletteChosen = app.CmdBinaryGraph
@@ -254,15 +254,13 @@ func TestCFGViewStopsBuilding(t *testing.T) {
 	openGraph(t, ts, buildCFGBinary(t))
 	graph := func() bool { return ts.ctrl.Snapshot().Analysis.Graph != nil }
 
-	ts.shell.activeInspectorTab = inspectorTabStack
+	ts.shell.showSource()
 	ts.frame()
 	require.False(t, graph(), "graph kept behind another tab")
-	ts.shell.activeInspectorTab = inspectorTabDisasm
+	ts.shell.showDisasm()
 	ts.frame()
 	waitGraph(t, ts.ctrl)
 
-	ts.shell.btnDisasmPlace.Click()
-	ts.frame()
 	ts.startDebugSession()
 	ts.frame()
 	require.False(t, graph(), "debug session: graph")
@@ -316,18 +314,11 @@ func TestCFGViewInMainKeepsEditor(t *testing.T) {
 	start, end := ed.Selection()
 
 	openGraph(t, ts, buildCFGBinary(t))
-	ts.shell.btnDisasmPlace.Click()
-	ts.frame()
-	ts.frame()
-	require.True(t, ts.shell.disasmFront, "not in the main panel")
-	require.True(t, ts.focused(&ts.shell.cfg.tag), "not in the main panel")
+	require.True(t, ts.shell.disasmFront, "the graph is not in front")
+	require.True(t, ts.focused(&ts.shell.cfg.tag), "the graph has no focus")
 	ts.press(key.NameDownArrow, 0)
-	ts.shell.btnDisasmPlace.Click()
-	ts.frame()
-	ts.frame()
-	require.False(t, ts.shell.disasmMain, "docked: main %v, view %v", ts.shell.disasmMain, ts.shell.binaryView)
-	require.Equal(t, viewGraph, ts.shell.binaryView, "docked: main %v, view %v", ts.shell.disasmMain, ts.shell.binaryView)
-	require.True(t, ts.focused(&ts.shell.cfg.tag), "docked: main %v, view %v", ts.shell.disasmMain, ts.shell.binaryView)
+	ts.command(app.CmdTabClose)
+	require.False(t, ts.shell.disasmOpen, "the tab stays open")
 	ts.focus(ed)
 	s, e := ed.Selection()
 	require.Equal(t, text, ed.Text(), "editor changed")
@@ -401,24 +392,12 @@ func TestCFGViewRender(t *testing.T) {
 			openGraph(t, ts, exe)
 			for _, size := range [][2]int{{1280, 800}, {900, 650}} {
 				ts.w, ts.h = size[0], size[1]
-				for _, inMain := range []bool{false, true} {
-					ts.shell.disasmMain, ts.shell.disasmFront = inMain, inMain
-					ts.shell.activeInspectorTab = inspectorTabDisasm
-					if inMain {
-						ts.shell.activeInspectorTab = inspectorTabStack
-					}
-					for _, zoom := range []float32{0.25, 1, 1.5} {
-						ts.shell.cfg.zoom = zoom
-						ts.frame()
-						ts.frame()
-					}
-					require.Contains(t, labels(&ts.router), "Fit", "%v main %v: no graph header", size, inMain)
+				for _, zoom := range []float32{0.25, 1, 1.5} {
+					ts.shell.cfg.zoom = zoom
+					ts.frame()
+					ts.frame()
 				}
-				// In the inspector the graph is larger than the canvas at full zoom.
-				ts.shell.disasmMain, ts.shell.disasmFront = false, false
-				ts.shell.activeInspectorTab = inspectorTabDisasm
-				ts.shell.cfg.zoom = 1.5
-				ts.frame()
+				require.Contains(t, labels(&ts.router), "Fit", "%v: no graph header", size)
 				ts.shell.cfg.btnFit.Click()
 				ts.frame()
 				z := ts.shell.cfg.zoom
@@ -494,4 +473,79 @@ func TestCFGViewPagingKeys(t *testing.T) {
 	shell.cfg.off.X = 0
 	assert.InDelta(t, min(width-shell.cfg.cw, right), press(key.NameRightArrow).X, 0.01, "Right")
 	assert.InDelta(t, 0, press(key.NameLeftArrow).X, 0.01, "Left")
+}
+
+func TestCFGEdgeStyleSemanticAndCVD(t *testing.T) {
+	for _, themeID := range config.ListThemes("") {
+		p, ok := config.BuiltinPalette(themeID)
+		require.True(t, ok, themeID)
+
+		takenCol, takenW, takenDash := cfgEdgeStyle(p, toolchain.CFGEdge{Kind: toolchain.EdgeTaken})
+		nextCol, nextW, nextDash := cfgEdgeStyle(p, toolchain.CFGEdge{Kind: toolchain.EdgeNext})
+		loopCol, loopW, loopDash := cfgEdgeStyle(p, toolchain.CFGEdge{Kind: toolchain.EdgeTaken, Back: true})
+		jmpCol, jmpW, jmpDash := cfgEdgeStyle(p, toolchain.CFGEdge{Kind: toolchain.EdgeJump})
+
+		assert.Equal(t, p.Success, takenCol, themeID)
+		assert.Equal(t, 2, takenW, themeID)
+		assert.False(t, takenDash, themeID)
+
+		assert.Equal(t, p.TextMuted, nextCol, themeID)
+		assert.Equal(t, 1, nextW, themeID)
+		assert.True(t, nextDash, themeID)
+
+		assert.Equal(t, p.Warning, loopCol, themeID)
+		assert.Equal(t, 3, loopW, themeID)
+		assert.False(t, loopDash, themeID)
+
+		assert.Equal(t, p.TextMuted, jmpCol, themeID)
+		assert.Equal(t, 1, jmpW, themeID)
+		assert.False(t, jmpDash, themeID)
+	}
+}
+
+func TestCFGZoomReadoutAndMinimap(t *testing.T) {
+	ts := newTestShell(t, nil)
+	ts.w, ts.h = 1600, 900
+	openGraph(t, ts, buildCFGBinary(t))
+	ts.shell.showDisasm()
+	ts.settle()
+	assert.Contains(t, labels(&ts.router), "100%")
+
+	ts.shell.cfg.btnIn.Click()
+	ts.settle()
+	assert.Contains(t, labels(&ts.router), "125%")
+
+	ts.shell.cfg.btnOut.Click()
+	ts.frame()
+	ts.shell.cfg.btnOut.Click()
+	ts.settle()
+	assert.Contains(t, labels(&ts.router), "75%")
+
+	// Small graphs (<= 12 blocks) do not show a minimap.
+	assert.True(t, ts.shell.cfg.minimapRect.Empty(), "small graph should not show minimap")
+
+	// Large graphs (> 12 blocks) show an interactive minimap that pans without selecting.
+	_, shell := newStaticTestShell(t, config.DefaultConfig())
+	a, _ := chainCFG(t, 24, 3)
+	a.Selected = 0
+	var router input.Router
+	var ops op.Ops
+	frame := func() {
+		ops.Reset()
+		shell.layoutCFGCanvas(newTestLayoutContext(&ops, &router, 600, 400), a)
+		router.Frame(&ops)
+	}
+	shell.cfg.zoom = 1.0
+	frame()
+	frame()
+	mr := shell.cfg.minimapRect
+	require.False(t, mr.Empty(), "large graph should show minimap")
+	inner := shell.cfg.minimapInner
+	before := shell.cfg.off
+	at := f32.Pt(float32(inner.Min.X+inner.Dx()/2), float32(inner.Max.Y-2))
+	click(&router, at)
+	frame()
+	frame()
+	assert.NotEqual(t, before, shell.cfg.off, "clicking minimap should pan")
+	assert.Equal(t, 0, a.Selected, "clicking minimap must not select an instruction")
 }

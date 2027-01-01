@@ -77,6 +77,28 @@ type LearnPanel struct {
 	btnPredTaken    widget.Clickable
 	btnPredNotTaken widget.Clickable
 	btnPredSubmit   widget.Clickable
+
+	crumbPack       string
+	crumbLesson     string
+	crumbCatalogLen int
+	crumbText       string
+}
+
+func (lp *LearnPanel) lessonCounterText(ts *app.TutorialState) string {
+	if ts == nil || ts.Active == nil {
+		return "Lesson"
+	}
+	if lp.crumbPack == ts.Active.PackID && lp.crumbLesson == ts.Active.ID && lp.crumbCatalogLen == len(ts.Catalog) && lp.crumbText != "" {
+		return lp.crumbText
+	}
+	lp.crumbPack, lp.crumbLesson, lp.crumbCatalogLen = ts.Active.PackID, ts.Active.ID, len(ts.Catalog)
+	idx := activeCard(ts)
+	if idx < 0 {
+		lp.crumbText = "Lesson"
+	} else {
+		lp.crumbText = fmt.Sprintf("Lesson %d/%d", idx+1, len(ts.Catalog))
+	}
+	return lp.crumbText
 }
 
 // learnPage names what the panel shows: a step of a lesson, or the lesson list
@@ -115,7 +137,7 @@ func (lp *LearnPanel) showPage(page learnPage) {
 
 // OpenLearn switches the Explorer sidebar to the Learn tab.
 func (e *ExplorerPanel) OpenLearn() {
-	e.activeTab = explorerTabLearn
+	e.show(explorerTabLearn)
 }
 
 // confirm reports whether this press of action a is the second one on the same
@@ -542,23 +564,18 @@ func (lp *LearnPanel) layoutActive(gtx layout.Context, ctrl *app.Controller, th 
 		return layout.Inset{Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return components.CompactButton(gtx, th, config.SectionWorkspace, &lp.btnLessons, "Lessons", p.TextMuted, false)
-						}),
-						layout.Flexed(1, flexSpacer),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return wrapRow(gtx, gtx.Dp(6), []layout.Widget{
+						func(gtx layout.Context) layout.Dimensions {
+							l := th.Label(config.SectionWorkspace, font.Bold, lessonHeading(snap.Tutorial))
+							l.Color = p.Text
+							return l.Layout(gtx)
+						},
+						func(gtx layout.Context) layout.Dimensions {
 							l := th.Label(config.SectionWorkspace, font.Normal, fmt.Sprintf("Step %d / %d", active.Step+1, active.Steps))
 							l.Color = p.TextMuted
 							return l.Layout(gtx)
-						}),
-					)
-				}),
-				layout.Rigid(layout.Spacer{Height: unit.Dp(4)}.Layout),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					l := th.Label(config.SectionWorkspace, font.Bold, lessonHeading(snap.Tutorial))
-					l.Color = p.Text
-					return l.Layout(gtx)
+						},
+					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					l := th.Label(config.SectionWorkspace, font.SemiBold, active.StepTitle)

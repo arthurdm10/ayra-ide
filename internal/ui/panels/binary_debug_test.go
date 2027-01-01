@@ -59,7 +59,7 @@ func TestStaticDisasmFollowsRIP(t *testing.T) {
 	ts := newTestShell(t, nil)
 	ts.ctrl.OpenBinary(buildCFGBinary(t))
 	waitAnalysis(t, ts.ctrl)
-	ts.shell.activeInspectorTab = inspectorTabDisasm
+	ts.shell.showDisasm()
 	d := ts.ctrl.Snapshot().Analysis.Listing
 	first, call := d.Insns[0].Addr, d.Insns[insnWith(t, d, "call")].Addr
 
@@ -139,7 +139,7 @@ func TestBinaryArgsField(t *testing.T) {
 		tab()
 	}
 	require.True(t, ts.focused(field), "Tab does not reach the field")
-	require.Equal(t, panelInspector, ts.shell.lastPanel, "the field does not count as its panel")
+	require.Equal(t, panelEditor, ts.shell.lastPanel, "the field does not count as its panel")
 
 	// Keys typed in the field are text: none moves or follows the selection.
 	ts.ctrl.SelectInsn(1)
@@ -209,7 +209,7 @@ func TestBinaryConfirmDefaultsToCancel(t *testing.T) {
 	exe := buildCFGBinary(t)
 	ts.ctrl.OpenBinary(exe)
 	waitAnalysis(t, ts.ctrl)
-	ts.shell.activeInspectorTab = inspectorTabDisasm
+	ts.shell.showDisasm()
 	ts.frame()
 	release := func(name key.Name) {
 		ts.router.Queue(key.Event{Name: name, State: key.Release})
@@ -273,7 +273,7 @@ func TestUnlistedBinaryIsNotOutside(t *testing.T) {
 	ts.ctrl.OpenBinary(buildCFGBinary(t))
 	waitAnalysis(t, ts.ctrl)
 	entry := ts.ctrl.Snapshot().Analysis.Info.Entry
-	ts.shell.activeInspectorTab = inspectorTabDisasm
+	ts.shell.showDisasm()
 	startBinary(t, ts, entry)
 	const unlisted = "g is not in the static listing"
 	require.NotContains(t, labels(&ts.router), unlisted)

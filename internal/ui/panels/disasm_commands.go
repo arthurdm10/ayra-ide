@@ -108,8 +108,6 @@ func (s *Shell) copyInspector(gtx layout.Context, snap app.StateSnapshot) {
 	switch s.activeInspectorTab {
 	case inspectorTabMemory:
 		s.copyText(gtx, "memory", app.FormatMemoryText(snap.MemoryRegion, snap.MemoryGroup, snap.MemoryASCII))
-	case inspectorTabDisasm:
-		s.copyDisasm(gtx, snap)
 	case inspectorTabSIMD:
 		s.copyText(gtx, "SIMD registers", app.FormatSIMDText(snap.Debug.SIMD, snap.Debug.FPControl, snap.SIMDFormat))
 	case inspectorTabWatch:

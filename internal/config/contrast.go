@@ -30,8 +30,10 @@ type contrastRule struct {
 var (
 	onChrome     = [][]string{{"bg"}, {"panel_bg"}, {"header_bg"}} // headers become bg when panels are dimmed
 	onSource     = [][]string{{"editor_bg"}, {"editor_bg", "active_line_bg"}}
+	onListing    = slices.Concat(onChrome, [][]string{{"panel_bg", "active_line_bg"}})
 	onStopped    = [][]string{{"editor_bg", "active_rip_bg"}, {"editor_bg", "active_line_bg", "active_rip_bg"}}
 	onEverything = slices.Concat(onChrome, onSource)
+	onCode       = slices.Concat(onSource, onListing) // the editor, and the instructions of the Disassembly tab
 )
 
 // contrastRules is what the built-in themes are tested against and what
@@ -41,7 +43,7 @@ var (
 var contrastRules = []contrastRule{
 	{"accent", true, onChrome},
 	{"success", true, onChrome},
-	{"warning", true, onEverything},
+	{"warning", true, onCode},
 	{"warning", false, onStopped},
 	{"danger", true, onChrome},
 	{"danger", false, slices.Concat(onSource, onStopped)},
@@ -56,16 +58,16 @@ var contrastRules = []contrastRule{
 	{"line_num", true, [][]string{{"editor_bg"}}},
 	{"reg_changed", true, onChrome},
 	{"flag_on_fg", true, [][]string{{"panel_bg", "flag_on_bg"}}},
-	{"flag_off_fg", true, [][]string{{"panel_bg", "flag_off_bg"}}},
+	{"flag_off_fg", true, [][]string{{"panel_bg"}}},
 	{"breakpoint_dot", false, slices.Concat(onSource, onStopped)},
 	{"focus_ring", false, slices.Concat(onChrome, [][]string{{"editor_bg"}})},
-	{"mnemonic", true, onEverything},
-	{"register", true, onEverything},
-	{"directive", true, onSource},
-	{"label", true, onEverything},
-	{"number", true, onSource},
-	{"string", true, onSource},
-	{"comment", true, onSource},
+	{"mnemonic", true, onCode},
+	{"register", true, onCode},
+	{"directive", true, onCode},
+	{"label", true, onCode},
+	{"number", true, onCode},
+	{"string", true, onCode},
+	{"comment", true, onCode},
 }
 
 func (r contrastRule) min() float64 {

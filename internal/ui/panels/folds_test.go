@@ -199,7 +199,7 @@ func TestFoldArrowClickFoldsAtOnce(t *testing.T) {
 	ed, gtx := ts.shell.editor, newTestLayoutContext(&ts.ops, &ts.router, ts.w, ts.h)
 	x := gtx.Dp(ts.shell.folds.gutter.Width(gtx, nil, text.Parameters{}, 0))/2 - ed.GutterWidth()
 	for _, left := range []gutter.GutterProvider{ts.shell.diagGutter, ts.shell.bpGutter, ts.shell.covGutter} {
-		x += gtx.Dp(left.Width(gtx, nil, text.Parameters{}, 0))
+		x += gtx.Dp(left.Width(gtx, nil, text.Parameters{}, 0)) + gtx.Dp(2) // and the gap after it
 	}
 	start, _ := ed.ConvertPos(15, 0)
 	y := ed.TextView().RuneCoords(start).Round().Y - 3

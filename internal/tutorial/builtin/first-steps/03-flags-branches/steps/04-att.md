@@ -19,4 +19,4 @@ jg  somewhere
 
 Read left to right it seems to say "jump if rbx > rax", which is backwards. It jumps when rax > rbx. In AT&T, start from the second operand: compare rax to rbx, then jump if greater. The jump names are the same in both notations, so only the operands need turning around.
 
-To see this on your own program, start debugging explore.s and open the Disasm tab. Switch it between Intel and AT&T and watch the cmp lines. Nothing in the program changes, only the way it is printed. This step is not checked.
+To see this on your own program, start debugging explore.s and press Ctrl+Alt+D to open the Disassembly tab. Switch it between Intel and AT&T and watch the cmp lines. Nothing in the program changes, only the way it is printed. This step is not checked.
