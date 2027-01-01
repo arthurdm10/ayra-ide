@@ -26,6 +26,7 @@ type learnLayout struct {
 	savedExplorer  float32 // before Learn widened the sidebar, 0 if it did not
 	wideExplorer   float32
 	savedEditor    float32
+	editorFitted   bool // savedEditor is the default place, which follows the window
 	savedInspector float32
 	editorDragged  bool
 	inspDragged    bool
@@ -46,10 +47,14 @@ func (s *Shell) syncLearnLayout(snap app.StateSnapshot) {
 	if active && !ll.active {
 		ll.active = true
 		ll.savedEditor = s.editorSplit.Ratio
+		ll.editorFitted = s.editorSplit.Ratio == s.editorFit.ratio
 		ll.savedInspector = s.inspectorSplit.Ratio
 		ll.editorDragged = false
 		ll.inspDragged = false
 		ll.lastTarget = ""
+	}
+	if ll.active && ll.editorFitted {
+		ll.savedEditor = s.editorFit.ratio
 	}
 	if active {
 		target := tut.Active.FocusTarget

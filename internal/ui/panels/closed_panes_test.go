@@ -155,3 +155,21 @@ func TestAddWatchpointShowsItsForm(t *testing.T) {
 	assert.Contains(t, labels(&ts.router), "Add Watchpoint")
 	assert.True(t, ts.focused(&s.watchExprInput))
 }
+
+// In a wide window a lesson leaves the divider at its default place, which then
+// follows a resize during the lesson.
+func TestLeavingALessonKeepsTheFittedEditor(t *testing.T) {
+	ts, _ := newLearnTestShell(t, nil)
+	s := ts.shell
+	ts.startLesson("flags-branches", "Flags and branches")
+	s.openLearn()
+	ts.settle()
+	lesson := withLesson(ts.ctrl.Snapshot(), func(a *app.LessonView) { a.FocusTarget = "registers" })
+	s.learnLayout = learnLayout{}
+	s.editorSplit.Ratio, s.editorFit.ratio = 0.7, 0.7
+	s.syncLearnLayout(lesson)
+	s.editorFit.fit(s.editorSplit, 0.65)
+	s.syncLearnLayout(lesson)
+	s.syncLearnLayout(app.StateSnapshot{})
+	assert.Equal(t, float32(0.65), s.editorSplit.Ratio)
+}
