@@ -56,6 +56,10 @@ var ErrReplayEnd = errors.New("end of the recording: step backward, or restart t
 // and trying can leave the session stuck.
 var ErrRecordedExit = errors.New("the program is about to exit: step backward to look at the run, or turn Rec off and Continue to let it finish")
 
+// ErrMachineReset is returned by every command that would run a machine after a
+// triple fault has reset its CPU. Registers and memory can still be read.
+var ErrMachineReset = errors.New("the CPU has reset after a triple fault: restart to boot again")
+
 // WatchKind selects which memory access triggers a hardware watchpoint.
 type WatchKind uint8
 

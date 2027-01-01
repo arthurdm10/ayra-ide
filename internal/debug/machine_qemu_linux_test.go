@@ -17,7 +17,7 @@ import (
 	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 )
 
-const qemuTimeout = 20 * time.Second
+const qemuTimeout = 10 * time.Second
 
 const bootEnd = "\n.org 510\n.word 0xaa55\n"
 
@@ -282,7 +282,8 @@ pm:
 	movl $0x3003, 0x2000
 	movl $0x83, 0x3000
 	push $0x12345678
-	mov %cr4, %eax # pushed32
+	call func32 # pushed32
+	mov %cr4, %eax # after32
 	or $0x20, %eax
 	mov %eax, %cr4
 	mov $0x1000, %eax
@@ -295,6 +296,8 @@ pm:
 	or $0x80000000, %eax
 	mov %eax, %cr0
 	ljmp $0x18, $lm # switch64
+func32:
+	ret
 .code64
 lm:
 	mov $0x6000, %rsp # lm

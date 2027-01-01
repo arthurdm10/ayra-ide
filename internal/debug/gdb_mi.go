@@ -1,6 +1,7 @@
 package debug
 
 import (
+	"bufio"
 	"bytes"
 	"cmp"
 	"context"
@@ -9,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -215,6 +217,9 @@ type gdbSession struct {
 	machineStart uint64
 	lines        lineTable   // of the binary, read at the start
 	shutDown     atomic.Bool // the machine has reset or powered off
+	saidLogpoint atomic.Bool // basedLogpointNote has been printed
+	qmp          net.Conn    // QEMU's control protocol, set before server
+	qmpLines     *bufio.Scanner
 }
 
 func (s *gdbSession) isDead() bool {
@@ -861,6 +866,9 @@ func (e *GDBEngine) teardown(s *gdbSession) {
 		for _, f := range s.serverPipes {
 			_ = f.Close()
 		}
+		if s.qmp != nil {
+			_ = s.qmp.Close()
+		}
 		s.serverIO.Wait()
 	}
 	e.clearSession(s)
@@ -1202,6 +1210,11 @@ func (e *GDBEngine) EvalConsole(cmd string) error {
 			}
 		}
 	}
+	if s.machineDir != "" {
+		if handled, err := e.machineCommand(s, trimmed); handled {
+			return err
+		}
+	}
 	// Typed steps run like the buttons, which keep a pushf or popf from leaving
 	// the trap flag set.
 	handled, trimmed, err := e.typedStep(s, trimmed)
@@ -1283,6 +1296,9 @@ func (e *GDBEngine) runExec(backward bool, prep func(s *gdbSession) (mi, tempBPN
 	if s.wedged.Load() {
 		return fmt.Errorf("%w: GDB cannot resume after the unrecordable instruction; restart the debug session", ErrRecordUnsupported)
 	}
+	if s.shutDown.Load() {
+		return ErrMachineReset
+	}
 	s.editMu.Lock()
 	claimed := s.running.CompareAndSwap(false, true)
 	s.editMu.Unlock()
@@ -1337,6 +1353,12 @@ func (e *GDBEngine) runExec(backward bool, prep func(s *gdbSession) (mi, tempBPN
 	if !backward {
 		if c := s.counted.Load(); c != nil {
 			go s.countSteps(c)
+			return nil
+		}
+		if s.machineDir != "" {
+			c := &countedStep{done: make(chan struct{})}
+			s.counted.Store(c)
+			go s.driveMachine(c, mi)
 			return nil
 		}
 		s.stopRecordingBeforeUnrecordable()
@@ -1428,6 +1450,18 @@ func (e *GDBEngine) Interrupt() error {
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
 	_, err := s.conn.command(ctx, "-exec-interrupt")
+	for err == nil && c != nil && s.machineDir != "" {
+		// QEMU ignores one that arrives while GDB looks at the condition of a
+		// breakpoint.
+		select {
+		case <-c.done:
+			return nil
+		case <-s.dead:
+			return nil
+		case <-time.After(interruptGrace / 4):
+			_, err = s.conn.command(ctx, "-exec-interrupt")
+		}
+	}
 	if c != nil {
 		return nil // the step ends after this batch in any case
 	}
@@ -2220,7 +2254,17 @@ func (e *GDBEngine) SetNextInstruction(addr uint64) error {
 		return fmt.Errorf("0x%x: %w", addr, ErrMidInstruction)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
-	_, err = s.conn.command(ctx, fmt.Sprintf("-gdb-set var $pc=0x%x", addr))
+	pc := addr
+	s.gatherMu.Lock()
+	m := s.lastSnap.Machine
+	s.gatherMu.Unlock()
+	if m != nil && m.Bits != 64 {
+		if pc = m.codeOffset(addr); pc > uint64(m.Segments[0].Limit) {
+			cancel()
+			return fmt.Errorf("set next instruction 0x%x: outside the code segment", addr)
+		}
+	}
+	_, err = s.conn.command(ctx, fmt.Sprintf("-gdb-set var $pc=0x%x", pc))
 	cancel()
 	if err != nil {
 		return fmt.Errorf("set next instruction 0x%x: %w", addr, err)

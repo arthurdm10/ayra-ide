@@ -23,10 +23,11 @@ import (
 const QEMU = "qemu-system-x86_64"
 
 const (
-	bootSectorAddr = 0x7c00
-	machineSocket  = "gdb.sock" // both in the build folder
-	machineLog     = "qemu.log"
-	serverExitWait = time.Second // for a server whose connection broke to say why
+	bootSectorAddr       = 0x7c00
+	machineSocket        = "gdb.sock" // both in the build folder
+	machineControlSocket = "qmp.sock"
+	machineLog           = "qemu.log"
+	serverExitWait       = time.Second // for a server whose connection broke to say why
 )
 
 // MachineSpec makes a session debug an emulated PC instead of a process.
@@ -132,15 +133,29 @@ func (s *gdbSession) attachMachine(ctx context.Context, qemu string, spec Launch
 	}
 	defer func() { _ = os.Remove(filepath.Join(dir, machineSocket)) }()
 
+	control, err := listenIn(dir, machineControlSocket)
+	if err != nil {
+		_ = socket.Close()
+		return fmt.Errorf("socket for QEMU's control protocol: %w", err)
+	}
+	err = s.dialQMP(dir)
+	_ = os.Remove(filepath.Join(dir, machineControlSocket))
+	if err != nil {
+		_, _ = socket.Close(), control.Close()
+		return fmt.Errorf("connect to QEMU's control protocol: %w", err)
+	}
+
 	args := append(QEMUArgs(*spec.Machine, spec.BinaryPath, serial),
 		"-no-shutdown", "-S", "-d", "cpu_reset", "-D", machineLog,
-		"-chardev", "socket,id=gdb,fd=3,server=on,wait=off", "-gdb", "chardev:gdb")
+		"-chardev", "socket,id=gdb,fd=3,server=on,wait=off", "-gdb", "chardev:gdb",
+		"-chardev", "socket,id=qmp,fd=4,server=on,wait=off", "-mon", "chardev=qmp,mode=control")
 	cmd := exec.Command(qemu, args...)
 	cmd.Dir = dir
-	cmd.ExtraFiles = []*os.File{socket} // descriptor 3
+	cmd.ExtraFiles = []*os.File{socket, control} // descriptors 3 and 4
 	err = s.startServer(cmd, serial == "", s.forwardServerLog)
-	_ = socket.Close() // a copy of ours would hide that QEMU has died
+	_, _ = socket.Close(), control.Close() // a copy of ours would hide that QEMU has died
 	if err != nil {
+		_ = s.qmp.Close()
 		return fmt.Errorf("start QEMU: %w", err)
 	}
 
@@ -162,20 +177,69 @@ func (s *gdbSession) attachMachine(ctx context.Context, qemu string, spec Launch
 // the file is closed. QEMU gets the socket rather than its name, so GDB can
 // connect before QEMU is ready.
 func listenIn(dir, name string) (*os.File, error) {
-	d, err := os.Open(dir)
+	addr, done, err := socketAddr(dir, name)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = d.Close() }()
-	// The path of dir can be too long for a socket address; this one is not.
-	path := fmt.Sprintf("/proc/self/fd/%d/%s", d.Fd(), name)
-	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	defer done()
+	l, err := net.ListenUnix("unix", addr)
 	if err != nil {
 		return nil, err
 	}
 	l.SetUnlinkOnClose(false)
 	defer func() { _ = l.Close() }()
 	return l.File()
+}
+
+// socketAddr returns an address of the socket name in dir that is valid until
+// done is called. The path of dir itself can be too long for one.
+func socketAddr(dir, name string) (addr *net.UnixAddr, done func(), err error) {
+	d, err := os.Open(dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	path := fmt.Sprintf("/proc/self/fd/%d/%s", d.Fd(), name)
+	return &net.UnixAddr{Name: path, Net: "unix"}, func() { _ = d.Close() }, nil
+}
+
+// dialQMP connects to the control protocol that QEMU, once it runs, serves on
+// the socket in dir.
+func (s *gdbSession) dialQMP(dir string) error {
+	addr, done, err := socketAddr(dir, machineControlSocket)
+	if err != nil {
+		return err
+	}
+	defer done()
+	conn, err := net.DialUnix("unix", nil, addr)
+	if err != nil {
+		return err
+	}
+	s.qmp, s.qmpLines = conn, bufio.NewScanner(conn)
+	_, err = io.WriteString(conn, `{"execute":"qmp_capabilities"}`+"\n") // QEMU reads it when it starts
+	return err
+}
+
+// machineOff reports whether the stopped machine has powered off or reset. That
+// is normally a stop of its own (isShutdownStop), but not when a step or a
+// breakpoint stops the machine at the same time. Only what runs the machine may
+// call it.
+func (s *gdbSession) machineOff() bool {
+	if s.qmp == nil {
+		return false
+	}
+	_ = s.qmp.SetDeadline(time.Now().Add(commandTimeout))
+	if _, err := io.WriteString(s.qmp, `{"execute":"query-status","id":1}`+"\n"); err != nil {
+		return false
+	}
+	off := false
+	for s.qmpLines.Scan() { // events come before the answer
+		line := s.qmpLines.Bytes()
+		off = off || bytes.Contains(line, []byte(`"SHUTDOWN"`))
+		if bytes.Contains(line, []byte(`"id"`)) {
+			break
+		}
+	}
+	return off
 }
 
 // forwardServerLog emits what QEMU writes to stderr and keeps the last line.

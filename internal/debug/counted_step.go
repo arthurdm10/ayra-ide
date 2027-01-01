@@ -42,8 +42,8 @@ const (
 
 // countedStep is a counted step in progress.
 type countedStep struct {
-	mi        string // stepInsn or nextInsn
-	n         int
+	mi        string        // stepInsn or nextInsn
+	n         int           // 0 for a resume of a machine session, see driveMachine
 	cancelled atomic.Bool   // Interrupt was called
 	resumed   atomic.Bool   // EventRunning has been sent
 	done      chan struct{} // closed once nothing more is stepped
@@ -158,6 +158,15 @@ func (s *gdbSession) stepCounted(c *countedStep) (string, bool) {
 		if run.n == 0 {
 			run.n = 1
 			switch {
+			case s.machineDir != "": // steps without the trap flag
+				if next && s.stepsOver(run.first.Bytes) {
+					var publish bool
+					stop, publish = s.runMachine(c, nextInsn, machinePos{pc: pc}, run.first)
+					if !publish {
+						return "", false
+					}
+					done = true
+				}
 			case next && isRepString(run.first.Bytes):
 				stop, done = s.pastRepeat(run.first)
 			case !s.replay:
@@ -175,17 +184,7 @@ func (s *gdbSession) stepCounted(c *countedStep) (string, bool) {
 			stop, err = s.stepBatch(fmt.Sprintf("%s %d", mi, run.n))
 		}
 		if err != nil {
-			if s.sawWatchLimit.Load() {
-				s.lockBPs()
-				used := len(s.watchpoints)
-				s.bpMu.Unlock()
-				err = watchpointLimitError(used)
-			}
-			if errors.Is(err, ErrNotActive) || s.isDead() {
-				return "", false
-			}
-			s.emit(Event{Kind: EventOutput, Text: err.Error() + "\n"})
-			return s.hereRecord(last), true
+			return s.resumeFailed(err, last)
 		}
 		if stop == "" {
 			// Nothing ran if the program is still there, as with a user-defined
@@ -212,8 +211,25 @@ func (s *gdbSession) stepCounted(c *countedStep) (string, bool) {
 	return line, true
 }
 
+// resumeFailed reports that the engine could not resume the program, and returns
+// what stepCounted does then. last is the previous stop.
+func (s *gdbSession) resumeFailed(err error, last string) (string, bool) {
+	if s.sawWatchLimit.Load() {
+		s.lockBPs()
+		used := len(s.watchpoints)
+		s.bpMu.Unlock()
+		err = watchpointLimitError(used)
+	}
+	if errors.Is(err, ErrNotActive) || s.isDead() {
+		return "", false
+	}
+	s.emit(Event{Kind: EventOutput, Text: err.Error() + "\n"})
+	return s.hereRecord(last), true
+}
+
 // stepBatch sends the resume command mi and waits for the stop that ends it,
-// without publishing it. It returns "" when there is no such stop.
+// without publishing it. It returns "" when there is no such stop, and
+// ErrNotActive when the machine has powered off, which ends the session.
 func (s *gdbSession) stepBatch(mi string) (string, error) {
 	stopped := make(chan string, 1)
 	s.ownStop.Store(&stopped)
@@ -227,6 +243,10 @@ func (s *gdbSession) stepBatch(mi string) (string, error) {
 	}
 	select { // no timeout: a nexti can cross a call that waits for input
 	case stop := <-stopped:
+		if stop != "" && s.machineOff() {
+			_, _ = s.conn.command(ctx, `-interpreter-exec console "monitor quit"`) // watchServer sees it go
+			return "", ErrNotActive
+		}
 		return stop, nil
 	case <-s.dead:
 		return "", nil
@@ -281,11 +301,11 @@ func (s *gdbSession) stepRun(pc uint64, next bool) stepRun {
 	run := stepRun{first: insns[0]}
 	for _, insn := range insns {
 		flags, moves := classifyInsn(insn.Bytes)
-		if flags || next && (isCall(insn.Bytes) || isRepString(insn.Bytes)) {
+		if flags || next && s.stepsOver(insn.Bytes) {
 			break
 		}
 		run.n++
-		if moves {
+		if moves || s.machineDir != "" && isOut(insn.Bytes) { // stepBatch then looks whether it ended the machine
 			break
 		}
 	}
@@ -359,7 +379,7 @@ func isRepString(insn []byte) bool {
 func (s *gdbSession) nextMI(mi string) string {
 	switch mi {
 	case nextInsn:
-		if code := s.insnAtStop().Bytes; len(code) > 0 && !isCall(code) && !isRepString(code) {
+		if code := s.insnAtStop().Bytes; len(code) > 0 && !s.stepsOver(code) {
 			return stepInsn
 		}
 	case reverseNext:
