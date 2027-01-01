@@ -156,6 +156,21 @@ func TestAddWatchpointShowsItsForm(t *testing.T) {
 	assert.True(t, ts.focused(&s.watchExprInput))
 }
 
+// The numbers take the width of the whole text from the start.
+func TestLineNumberWidthDoesNotFollowScrolling(t *testing.T) {
+	ts := newTestShell(t, nil)
+	s := ts.shell
+	text := strings.Repeat("nop\n", 1200)
+	s.editor.SetText(text)
+	ts.ctrl.UpdateTabContent(ts.ctrl.Snapshot().ActiveTabID, text)
+	ts.settle()
+	top := s.editor.GutterWidth()
+	require.Positive(t, top)
+	s.editor.SetCaret(len(text), len(text))
+	ts.settle()
+	assert.Equal(t, top, s.editor.GutterWidth())
+}
+
 // In a wide window a lesson leaves the divider at its default place, which then
 // follows a resize during the lesson.
 func TestLeavingALessonKeepsTheFittedEditor(t *testing.T) {

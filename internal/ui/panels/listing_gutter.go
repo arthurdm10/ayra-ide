@@ -76,6 +76,7 @@ var _ gutter.GutterProvider = (*ListingGutter)(nil)
 type lineNumberGutter struct {
 	*providers.LineNumberProvider
 	bp      *BreakpointGutter
+	lines   func() int // of the whole text; nil counts to the last visible one
 	font    font.Font
 	pxPerEm fixed.Int26_6
 	pxPerDp float32
@@ -102,6 +103,9 @@ func (g *lineNumberGutter) Layout(gtx layout.Context, ctx gutter.GutterContext) 
 }
 
 func (g *lineNumberGutter) Width(gtx layout.Context, shaper *text.Shaper, params text.Parameters, lineCount int) unit.Dp {
+	if g.lines != nil { // so that scrolling does not move the code
+		lineCount = max(lineCount, g.lines())
+	}
 	if g.font != params.Font || g.pxPerEm != params.PxPerEm || g.pxPerDp != gtx.Metric.PxPerDp {
 		g.LineNumberProvider = providers.NewLineNumberProviderWithMinDigits(2)
 		g.font, g.pxPerEm, g.pxPerDp = params.Font, params.PxPerEm, gtx.Metric.PxPerDp
