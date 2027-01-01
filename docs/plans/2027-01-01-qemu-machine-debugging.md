@@ -20,7 +20,7 @@ Done for Part 1: with a folder holding `boot.asm` and `{"machine": "boot-sector"
 - `.ayra.json` is `ProjectConfig` (`internal/workspace/project.go:45`). It reaches a build in `prepareBuildLocked` (`internal/app/run_actions.go:190`), which feeds both Run (`RunBuildAndExec`) and Debug (`startDebug`, `internal/app/debug_actions.go:145`).
 - rr tests sit behind a build tag and run through `scripts/rr-test.sh`, because `make ci` fails on a skipped test.
 
-**Verified rulings** (probed 2027-01-01 with QEMU 11.1.3, GDB 18.1, GAS, NASM, Clang; throwaway scripts, no repo code)
+**Verified rulings** (probed 2027-01-01 with QEMU 11.1.3, GDB 18.1, GAS, NASM, Clang; throwaway scripts, no repo code). They come from this one pair of versions; step 2 rechecks the ones the engine depends on.
 
 1. `.code16` assembled as **ELF64**, linked at `0x7c00` and flattened with `objcopy -O binary`, boots in `qemu-system-x86_64`. One GDB session follows it through 16, 32 and 64-bit code. GAS and Clang gave identical bytes; NASM with `-f elf64` works too. An ELF32 symbol file fails to attach ("Remote 'g' packet reply is too long").
 2. NASM's `-f elf64` rejects `org 0x7c00`, which most boot-sector tutorials contain.
@@ -57,6 +57,7 @@ Done for Part 1: with a folder holding `boot.asm` and `{"machine": "boot-sector"
 - (default) `Snapshot.RIP` becomes the **linear** address (CS base + offset) in machine sessions, so breakpoints, the Disasm marker and source lines agree. The `RIP` and `RSP` register rows keep the raw values.
 - (default) Step Out, call frames and ABI checks are off in 16 and 32-bit code, with a reason shown. They are not guessed.
 - (default) The connect address (Part 2) is typed by the user and never read from `.ayra.json`.
+- (default) `make qemu-test` arrives with the first QEMU test, in step 2, and a CI workflow runs it for pull requests that touch the engine or the machine build.
 
 ## Steps: Part 1, Ayra runs the machine
 
@@ -99,9 +100,12 @@ Each step is one commit and leaves `make ci` green. Run the `use-modern-go` skil
   - Set `stopAtEntry` and give `runToEntry` the address where the machine starts this code, instead of auxv: `0x7c00` for a boot sector, and the address in the PVH note for a kernel. The ELF header's entry can differ from the note, and the session would then run without ever stopping. Recognize that stop by its address too, because a user breakpoint on the same line is reported under its own number.
   - Forward QEMU's stderr as output. If QEMU exits without an exit event, report its last message and end the session.
   - **When the machine ends:** a `SIGQUIT` stop in a machine session means it shut down. If `qemu.log` holds `Triple fault`, publish the stop with `StopReason` `"cpu-reset"`. Otherwise set `s.ended`, so that the dropped connection is not taken for a failed command (`gdb_mi.go:535`), send `monitor quit`, wait for QEMU for a bounded time, and emit `EventExited` with its exit status. No log reader and no automatic interrupt are needed.
-  - **One owner reaps QEMU.** `kill` and `teardown` rely on the server not being waited for yet, because the zombie keeps its process ID from being reused (`gdb_mi.go:774`). The shutdown path therefore takes `s.server` and clears it under `killMu` before it waits, and kills the group itself on a timeout.
-- `Makefile:61`: add `qemu` to the tags of `make vet`, so `make ci` compiles the tagged tests from this commit on.
-- Tests: unit tests for `QEMUArgs` and the refused combinations. `machine_qemu_linux_test.go` with `//go:build qemu`: entry stop for both kinds and all assemblers; exit status through `isa-debug-exit`, and 0 after a power-off; a triple fault by Continue and by Step; `Stop` during startup and while running leaves no QEMU process; a build folder whose path contains a comma, and one that is too long; a kernel whose PVH address differs from its ELF entry; a missing `qemu-system-x86_64`; the PVH error text.
+  - **Recognize the shutdown first.** In `runEvents`, check for the `SIGQUIT` stop before `stopAtEntry` and before `takeOwnStop` (`gdb_mi.go:593`), which would hand it to a waiting `runToTemp` or `stepBatch` unseen. Then release such a waiter with `takeOwnStop("")`: for both, an empty record already means that no stop is theirs to publish. A released waiter must not resume the machine; the event worker alone publishes the shutdown.
+  - **Reap QEMU once, and keep it killable until then.** `kill` and `teardown` rely on the server not being waited for yet, because the zombie keeps its process ID from being reused (`gdb_mi.go:774`). The shutdown path therefore leaves `s.server` set while it waits, so that Stop can still kill QEMU. It waits for `serverIO`, which ends when QEMU closes its stderr, and kills the group on a timeout. Then, under `killMu`, it sets `serverReaped` and calls `Wait`, which returns at once. `kill` and `teardown` skip the signal, and `teardown` the `Wait`, when `serverReaped` is set; `teardown` still closes the pipes. `teardown` cannot overlap this path, because the event worker runs both.
+- `Makefile:61` and the `build-tags` of `.golangci.yml`: add `qemu`, so `make ci` compiles and lints the tagged tests from this commit on.
+- `scripts/qemu-test.sh` and `make qemu-test`, modeled on `rr-test.sh`: containers covering the oldest and newest QEMU and GDB that current distributions ship. It fails on a skipped test or an unexpected version, as `rr-test.sh` does. Add a workflow modeled on `.github/workflows/gdb-matrix.yml`, for pull requests that touch `internal/debug`, `internal/toolchain` or the script.
+- **Recheck before step 3:** on the oldest pair, probe rulings 5, 6, 7 and 17, attaching by the relative socket name, and whether GDB lists CR0–CR4 and EFER as registers. Record the results as rulings. If a version differs, revise steps 3 and 5 before writing their code.
+- Tests: unit tests for `QEMUArgs` and the refused combinations. `machine_qemu_linux_test.go` with `//go:build qemu`: entry stop for both kinds and all assemblers; exit status through `isa-debug-exit`, and 0 after a power-off; a triple fault by Continue and by Step; `Stop` during startup, while running and during the wait after a power-off leaves no QEMU process or open pipe; a build folder whose path contains a comma, and one that is too long; a kernel whose PVH address differs from its ELF entry; a missing `qemu-system-x86_64`; the PVH error text.
 
 ### 3. Read the CPU state
 
@@ -119,12 +123,14 @@ Each step is one commit and leaves `make ci` green. Run the `use-modern-go` skil
   }
   ```
 
-- CR0–CR4 and EFER are ordinary GDB registers, so they join the existing register read (`scalarRegsCommand`). Only segments, GDT and IDT come from the monitor text, through the pure `parseInfoRegisters(text string) (MachineState, error)`, which accepts the 32-bit and the 64-bit layout. `ControlRegister` and its field decoding are reused from `fpstate.go`.
+- CR0–CR4 and EFER are ordinary GDB registers, so they join the existing register read (`scalarRegsCommand`). If step 2 finds a version without them, take them from the monitor text instead. Only segments, GDT and IDT come from the monitor text, through the pure `parseInfoRegisters(text string) (MachineState, error)`, which accepts the 32-bit and the 64-bit layout. `ControlRegister` and its field decoding are reused from `fpstate.go`.
+- `Bits` is 64 only when long mode is active (EFER.LMA) **and** the L flag of CS is set. Otherwise the D flag chooses between 32 and 16.
 - `captureConsole` also collects `@` records while it holds the connection (`gdb_mi.go:1882`).
-- `snapshot` for machine sessions: read the state first, set `RIP` and `RSP` to linear addresses, skip auxv and maps, and leave `SyscallCall`, `Frames` and `Crash` empty. Read stack slots of `Bits/8` bytes and add `Snapshot.WordSize`, 0 meaning 8.
+- `snapshot` for machine sessions: read the state first, set `RIP` and `RSP` to linear addresses, and leave `SyscallCall`, `Frames` and `Crash` empty. Read stack slots of `Bits/8` bytes and add `Snapshot.WordSize`, 0 meaning 8.
+- `ensureInferiorPID` returns 0 in machine sessions. This one guard keeps every reader of `/proc`, now and later, away from the host's process 1 (ruling 13).
 - Keep raw and linear addresses apart. Read the stack at the linear address, not at `"$rsp"` (`gdb_mi.go:2411`). Keep the raw stack pointer for GDB conditions, which compare `$rsp`. In the Memory panel, `rip` and `rsp` must use the snapshot's linear fields before the register rows (`internal/app/memory.go:60`).
 - If the monitor command fails, show the 64-bit view with a note in `FramesReason` rather than failing the stop.
-- Tests: table tests with captured text for real mode, CR0.PE set before the far jump, 32-bit, and 64-bit. QEMU tests check `Bits` at each mode change, the first screen cells, and one program whose CS and SS bases are both non-zero.
+- Tests: table tests with captured text for real mode, CR0.PE set before the far jump, 32-bit, the L flag set without EFER.LMA, and 64-bit. QEMU tests check `Bits` at each mode change, the first screen cells, and one program whose CS and SS bases are both non-zero.
 
 ### 4. Decode 16 and 32-bit code
 
@@ -133,21 +139,23 @@ Each step is one commit and leaves `make ci` green. Run the `use-modern-go` skil
   - `decodeWindow(mem []byte, addr uint64, bits int, flavor string, …) []DisasmLine` uses `x86asm.GNUSyntax` or `IntelSyntax` and appends `<symbol+offset>` to branch targets, as GDB does. Bytes that do not decode become one `(bad)` line each, and decoding starts again at the next row of the line table.
 - `disassembleAround` uses it when `Bits != 64`. `Snapshot.File` and `Line` come from the line table when `Bits != 64` or the CS base is not 0.
 - `isInstructionStart` accepts line-table addresses and lines of the last window in machine sessions. A breakpoint on a data row is harmless, because QEMU does not patch memory. It does not use `knownInsns`, because boot code loads other code over old addresses.
-- Tests: decode fixtures compared with `objdump -w -m i8086` and `-m i386`; bytes that do not decode; line lookup for GAS, NASM and Clang; `ExplainBranch` accepts the `jz`-style names `x86asm` prints. QEMU test: every stop from entry to 64-bit code has the right line and text.
+- **Stops outside the program**, such as Pause while `int 0x16` waits for a key, have no line-table rows. `File` and `Line` stay empty, decoding starts at the linear `RIP` with no lines before it, and the status says "stopped in the BIOS" for addresses from `0xF0000` to `0xFFFFF` and "stopped outside your program" elsewhere.
+- Tests: decode fixtures compared with `objdump -w -m i8086` and `-m i386`; bytes that do not decode; line lookup for GAS, NASM and Clang; `ExplainBranch` accepts the `jz`-style names `x86asm` prints. QEMU tests: every stop from entry to 64-bit code has the right line and text; Pause during `int 0x16` shows the BIOS, and Continue returns to the program.
 
 ### 5. Make stepping reliable
 
 - In `runExec` (`gdb_mi.go:1201`), for machine sessions:
-  - **Next** in 16 or 32-bit code runs to a temporary breakpoint after the instruction for near and far calls and for `int n`. Otherwise Next on `int 0x10` would leave the user inside the BIOS. Its condition is that the raw stack pointer is at least its value before the call, for recursive functions; `ret n` ends higher.
+  - The workarounds below must also be harmless where GDB behaves correctly, since versions may differ. They act on the address of a stop, not on the GDB version.
+  - **Next** in 16 or 32-bit code runs to a temporary breakpoint after the instruction for near and far calls and for `int n`. Otherwise Next on `int 0x10` would leave the user inside the BIOS. Its condition is that the raw stack pointer is at least its value before the call, for recursive functions; `ret n` ends higher. The engine checks it, not GDB, which ignores conditions under a non-zero CS base (ruling 17): when it is false, leave the breakpoint as described next and run on.
   - **Breakpoint under a non-zero CS base:** disable the breakpoints at the linear address, step once with `ownStop`, enable them, then resume. `runToTemp` (`trap_flag.go:126`) shows the pattern.
 - **Stops under a non-zero CS base:** a `SIGTRAP` at the linear address of a breakpoint becomes `breakpoint-hit`. GDB has ignored the condition there, so the engine evaluates it and resumes if it is false. Without this, an ASSERT that holds would be reported as failed (`internal/app/debug_actions.go:596`). Logpoints and traces cannot print there: resume, and say so once in the Console.
-- `runPastFlagInsn` skips only its `pastFlagInsn` branch, because QEMU does not step with the trap flag. Its `rep` handling must stay, or Next on `rep stosd` needs one press per repetition. `runToTemp` compares the linear address when the stop names no breakpoint.
+- `runPastFlagInsn` skips only its `pastFlagInsn` branch, because QEMU does not step with the trap flag. Its `rep` handling must stay, or Next on `rep stosd` needs one press per repetition. `runToTemp` compares the linear address when the stop names no breakpoint. In that case it must also delete its breakpoint: today it skips that once `reached` is true, because GDB deletes a temporary breakpoint it reports (`trap_flag.go:144`). A breakpoint left behind would hold the next Continue (ruling 5). The same applies to the temporary breakpoints in `s.tempBPs`.
 - **After a shutdown stop**, every resume returns `ErrMachineReset` ("the CPU has reset after a triple fault: restart to boot again").
 - **Typed GDB commands** bypass `runExec` (`gdb_mi.go:1134`). In machine sessions, a typed `continue` goes through `Continue()`. Other typed resume commands, and counted steps such as `stepi 5`, are refused outside 64-bit code with a reason. All are refused after a shutdown stop.
 - **Step on `hlt`** with interrupts disabled would look like a hang (ruling 20). Before such a step, log that only Pause returns from it. Document that timer and keyboard interrupts do not arrive while single-stepping.
 - `SetNextInstruction` and writes to `rip` convert linear addresses back to offsets.
 - Clear refusals, each naming the reason: syscall catchpoints, Continue Until Syscall and Exit, Rec, Record and Replay. Continue Until Call and Step Out are refused only outside 64-bit code.
-- Tests (QEMU): next over near calls in all three modes, a far call, a recursive call, `int 0x10` and `rep stosd`; a step on `hlt` with interrupts on, and off followed by Pause; continue twice past a breakpoint with CS = `0x07c0`; a condition and an ASSERT there, both true and false; resume commands after a triple fault, from the buttons and typed; interrupt an idle `hlt` loop; `pushf` stepped in 64-bit code pushes no TF; a watchpoint hit; each refusal.
+- Tests (QEMU): next over near calls in all three modes, a far call, a recursive call (also with CS = `0x07c0`), `int 0x10` and `rep stosd`; no temporary breakpoint is left after any of them; a triple fault and a power-off inside a called function during Next, and during a counted step in 64-bit code; a step on `hlt` with interrupts on, and off followed by Pause; continue twice past a breakpoint with CS = `0x07c0`; a condition and an ASSERT there, both true and false; resume commands after a triple fault, from the buttons and typed; interrupt an idle `hlt` loop; `pushf` stepped in 64-bit code pushes no TF; a watchpoint hit; each refusal.
 
 ### 6. Connect it to the app
 
@@ -167,9 +175,8 @@ Each step is one commit and leaves `make ci` green. Run the `use-modern-go` skil
 - `stack_view.go` lays out rows (`:92` assumes 8-byte slots) and prints values by `WordSize`. Editing and guarding a slot are off when it is not 8, because both write or watch 8 bytes.
 - Tests: panel tests for tab visibility and labels. Add a machine scenario to `frameScenarios` (`shell_bench_test.go:37`) and keep its allocation budget. `make perf`, then `make bench-compare`.
 
-### 8. Test matrix and documentation
+### 8. Documentation
 
-- `scripts/qemu-test.sh` and `make qemu-test`, modeled on `rr-test.sh`: containers covering the oldest and newest QEMU and GDB that current distributions ship. It fails on a skipped test or an unexpected version, as `rr-test.sh` does.
 - Create `docs/bare-metal.md`: the setting, a boot sector and a kernel for GAS and NASM, loading more sectors, leaving out `org`, serial input and output, the Screen tab, the exit device, triple faults and the limits. A test builds the documented programs, so they cannot go stale.
 - Update `docs/configuration.md`, `docs/debugging.md`, `docs/headless.md`, `docs/install.md`, `docs/shortcuts.md`, the lists in `AGENTS.md`, `README.md` (one line) and `CHANGELOG.md`.
 - `docs/tech-debt.md`: logpoints and traces do not print under a non-zero CS base; the static Disasm tab decodes 16 and 32-bit code as 64-bit; the screen is text mode only and updates at stops.
@@ -195,7 +202,7 @@ Each step is one commit and leaves `make ci` green. Run the `use-modern-go` skil
 
 ```bash
 make ci           # build, vet, lint, perf, doctor, tests with -race
-make qemu-test    # new: real QEMU in containers
+make qemu-test    # new in step 2: real QEMU in containers, oldest and newest versions
 make gdb-matrix   # required after changes in internal/debug (GDB 12–18)
 make rr-test      # the renamed server fields are shared with rr replay
 make bench-compare
@@ -213,8 +220,10 @@ By hand, in the built IDE, with the two documented programs:
 
 | Risk | How the plan handles it |
 |---|---|
-| Ordinary and rr sessions regress, because `gdb_mi.go` is shared | Machine behavior sits behind one nil check. `gdb-matrix` and `rr-test` must pass after steps 2, 3 and 5. |
+| Ordinary and rr sessions regress, because `gdb_mi.go` is shared | Machine behavior sits behind one nil check. `gdb-matrix`, `rr-test` and `qemu-test` must pass after steps 2, 3 and 5. |
 | QEMU's monitor text is not a stable interface | One pure parser with captured samples, several QEMU versions in `make qemu-test`, and a fallback that keeps the stop usable. |
+| Workarounds rest on how one GDB and QEMU version behave | Recheck on the oldest pair in step 2, before the code that depends on it. |
+| A shutdown arrives while the engine waits for its own stop | It is recognized first and releases the waiter. Tested for Next and counted steps. |
 | Mixing raw and linear addresses when CS or SS is not 0 | Linear in `Snapshot`, raw only in register rows and GDB conditions. Tests use a program with both bases set. |
 | Code between setting CR0.PE and the far jump is still 16-bit | The mode comes from the CS descriptor, not from CR0 (ruling 4). Tested. |
 | QEMU processes left behind | Same process group, `kill` and `teardown` as rr, with tests for stopping at each stage. |
