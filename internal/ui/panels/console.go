@@ -38,14 +38,12 @@ const (
 )
 
 type consoleFilterCache struct {
-	filter   consoleFilter
-	logLen   int
-	firstLog string
-	lastLog  string
-	diagVer  uint64
-	diagIdx  map[int]int
-	indices  []int
-	valid    bool
+	filter  consoleFilter
+	logVer  uint64
+	diagVer uint64
+	diagIdx map[int]int
+	indices []int
+	valid   bool
 }
 
 func consoleLineMatches(line string, isDiag bool, filter consoleFilter) bool {
@@ -69,16 +67,11 @@ func consoleLineMatches(line string, isDiag bool, filter consoleFilter) bool {
 }
 
 func (c *consoleFilterCache) sync(snap app.StateSnapshot, filter consoleFilter) {
-	n := len(snap.Logs)
-	var first, last string
-	if n > 0 {
-		first, last = snap.Logs[0], snap.Logs[n-1]
-	}
-	if c.valid && c.filter == filter && c.logLen == n && c.firstLog == first && c.lastLog == last && c.diagVer == snap.DiagVersion {
+	if c.valid && c.filter == filter && c.logVer == snap.LogVersion && c.diagVer == snap.DiagVersion {
 		return
 	}
 	c.valid = true
-	c.filter, c.logLen, c.firstLog, c.lastLog, c.diagVer = filter, n, first, last, snap.DiagVersion
+	c.filter, c.logVer, c.diagVer = filter, snap.LogVersion, snap.DiagVersion
 	c.diagIdx = diagRowIndex(snap)
 	c.indices = c.indices[:0]
 	if filter == consoleFilterAll {

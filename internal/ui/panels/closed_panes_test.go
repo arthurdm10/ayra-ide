@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -59,6 +60,21 @@ func TestTraceOpensTheInspector(t *testing.T) {
 	assert.False(t, s.inspectorHidden)
 	assert.Equal(t, inspectorTabTrace, s.activeInspectorTab)
 	assert.True(t, ts.focused(&s.traceCols))
+}
+
+// At its cap the log keeps its length, and here its first and last lines too.
+func TestConsoleFilterSeesAFullLogChange(t *testing.T) {
+	ts := newTestShell(t, nil)
+	same := slices.Repeat([]string{"same"}, 500)
+	ts.ctrl.AppendLog(same...)
+	ts.shell.consoleFilter = consoleFilterErrors
+	ts.settle()
+	require.NotContains(t, labels(&ts.router), "ERROR: new")
+	before := len(ts.ctrl.Snapshot().Logs)
+	ts.ctrl.AppendLog("ERROR: new", "same")
+	require.Len(t, ts.ctrl.Snapshot().Logs, before, "the log was not full")
+	ts.settle()
+	assert.Contains(t, labels(&ts.router), "ERROR: new")
 }
 
 func TestAddWatchpointShowsItsForm(t *testing.T) {

@@ -140,6 +140,7 @@ type StateSnapshot struct {
 	ActiveLine     int   // the stop line while paused and the active tab holds the stop, else 0
 	Breakpoints    []int // the active document's sorted 1-based line numbers
 	Logs           []string
+	LogVersion     uint64       // increments whenever Logs changes
 	Diagnostics    []Diagnostic // last build's parsed diagnostics in tool order
 	DiagVersion    uint64       // increments whenever Diagnostics is replaced
 	Reveal         Reveal
@@ -312,6 +313,7 @@ type Controller struct {
 	syscallBusy    bool // a SetSyscallCatch call is in flight; further toggles are ignored
 	lastSyscall    *SyscallInfo
 	logs           []string
+	logVersion     uint64
 	diags          []Diagnostic
 	diagVersion    uint64
 	diagCursor     int // -1 when no diagnostic is selected
@@ -684,6 +686,7 @@ func (c *Controller) Snapshot() StateSnapshot {
 		ActiveLine:         activeLine,
 		Breakpoints:        slices.Sorted(maps.Keys(c.breakpoints[activeID])),
 		Logs:               slices.Clone(c.logs),
+		LogVersion:         c.logVersion,
 		Diagnostics:        slices.Clone(c.diags),
 		DiagVersion:        c.diagVersion,
 		Reveal:             c.reveal,
@@ -849,8 +852,10 @@ func (c *Controller) appendLogLocked(lines ...string) {
 	c.trimLogsLocked()
 }
 
-// trimLogsLocked caps the log at maxLogLines, dropping the oldest lines.
+// trimLogsLocked ends every change of the log: it caps it at maxLogLines,
+// dropping the oldest lines, and counts the change.
 func (c *Controller) trimLogsLocked() {
+	c.logVersion++
 	if len(c.logs) > maxLogLines {
 		keep := c.logs[len(c.logs)-maxLogLines:]
 		trimmed := make([]string, maxLogLines)
@@ -863,6 +868,7 @@ func (c *Controller) trimLogsLocked() {
 func (c *Controller) ClearLogs() {
 	c.mu.Lock()
 	c.logs = nil
+	c.logVersion++
 	c.progLineOpen = false
 	c.mu.Unlock()
 
