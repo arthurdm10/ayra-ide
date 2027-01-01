@@ -355,7 +355,7 @@ func TestLessonGuidesOnlyWithLessonInLearnTab(t *testing.T) {
 		return ts.ctrl.Snapshot().Tutorial.Active != nil
 	})
 	ts.ctrl.LessonGoto(1) // about the console, which does not hold the focus
-	ts.command(app.CmdToggleDisasmMain)
+	ts.command(app.CmdFocusDisassembly)
 	want("Files tab at startup", false)
 	ts.ctrl.LessonGoto(0) // about the editor
 	ts.settle()

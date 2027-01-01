@@ -64,7 +64,7 @@ func pooledRow(pool *[]staticRow, i int) *staticRow {
 	return r
 }
 
-// staticDisasmShown reports whether the Disasm tab shows the static listing
+// staticDisasmShown reports whether the Disassembly tab shows the static listing
 // rather than the live window of a debug session. A session of the opened binary
 // keeps the listing for as long as it can show where the program is.
 func staticDisasmShown(snap app.StateSnapshot) bool {
@@ -118,10 +118,10 @@ func (s *Shell) staticKeys(gtx layout.Context, a app.Analysis) {
 	sel, pos := a.Selected, s.staticList.Position
 	for {
 		ev, ok := gtx.Event(
-			key.Filter{Focus: s.disasmTag(), Name: key.NameUpArrow},
-			key.Filter{Focus: s.disasmTag(), Name: key.NameDownArrow},
-			key.Filter{Focus: s.disasmTag(), Name: key.NameReturn},
-			key.Filter{Focus: s.disasmTag(), Name: key.NameEnter},
+			key.Filter{Focus: &s.mainFocus, Name: key.NameUpArrow},
+			key.Filter{Focus: &s.mainFocus, Name: key.NameDownArrow},
+			key.Filter{Focus: &s.mainFocus, Name: key.NameReturn},
+			key.Filter{Focus: &s.mainFocus, Name: key.NameEnter},
 		)
 		if !ok {
 			return
@@ -180,7 +180,7 @@ func (s *Shell) layoutStaticDisasm(gtx layout.Context, snap app.StateSnapshot) l
 		r := s.staticRowFor(i)
 		if r.click.Clicked(gtx) {
 			s.ctrl.SelectInsn(i)
-			gtx.Execute(key.FocusCmd{Tag: s.disasmTag()}) // for the arrows and Enter
+			gtx.Execute(key.FocusCmd{Tag: &s.mainFocus}) // for the arrows and Enter
 			gtx.Execute(op.InvalidateCmd{})
 		}
 		// The buttons lie on the row, so their clicks are also row clicks.
@@ -342,7 +342,7 @@ func (s *Shell) layoutStaticNav(gtx layout.Context, a app.Analysis, inlineGraph 
 			if err := s.ctrl.GotoBinary(s.gotoInput.Text()); err != nil {
 				s.gotoErr = err.Error()
 			} else {
-				gtx.Execute(key.FocusCmd{Tag: s.disasmTag()})
+				gtx.Execute(key.FocusCmd{Tag: &s.mainFocus})
 			}
 			gtx.Execute(op.InvalidateCmd{})
 		}

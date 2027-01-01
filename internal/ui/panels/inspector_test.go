@@ -48,11 +48,14 @@ func TestInspectorRendersAllModesAndSubTabsAcrossThemes(t *testing.T) {
 
 			for col := range regColumnModes {
 				shell.regCols.toggle(col)
-				for _, tab := range []inspectorTab{inspectorTabStack, inspectorTabMemory, inspectorTabDisasm} {
+				for _, tab := range []inspectorTab{inspectorTabStack, inspectorTabMemory} {
 					shell.activeInspectorTab = tab
 					frame(1280, 800)
 					frame(900, 650)
 				}
+				shell.showDisasm()
+				frame(1280, 800)
+				frame(900, 650)
 			}
 		})
 	}
@@ -108,8 +111,8 @@ func TestInspectorCopyAndConsoleGDBToggle(t *testing.T) {
 	ctrl.ToggleMemoryASCII()
 	frame()
 
-	// Render Disasm tab with flavor toggle.
-	shell.activeInspectorTab = inspectorTabDisasm
+	// Render the disassembly with flavor toggle.
+	shell.showDisasm()
 	ctrl.ToggleDisassemblyFlavor()
 	frame()
 }
@@ -156,15 +159,19 @@ func TestInspectorBranchBannerAndStackSymbolRender(t *testing.T) {
 
 	var router input.Router
 	var ops op.Ops
-	for _, tab := range []inspectorTab{inspectorTabStack, inspectorTabMemory, inspectorTabDisasm} {
+	for _, tab := range []inspectorTab{inspectorTabStack, inspectorTabMemory} {
 		shell.activeInspectorTab = tab
 		ops.Reset()
 		shell.Layout(newTestLayoutContext(&ops, &router, 1280, 800))
 		router.Frame(&ops)
 	}
+	shell.showDisasm()
+	ops.Reset()
+	shell.Layout(newTestLayoutContext(&ops, &router, 1280, 800))
+	router.Frame(&ops)
 }
 
-// Rows of the live disassembly stay one line tall in a narrow inspector: a
+// Rows of the live disassembly stay one line tall in a narrow window: a
 // library's long addresses leave the instruction little room.
 func TestLiveDisasmRowsStayOneLine(t *testing.T) {
 	_, shell := newStaticTestShell(t, config.DefaultConfig())
@@ -370,7 +377,7 @@ func TestLowerInspectorTabsFitAt130Scale(t *testing.T) {
 	ts.settle()
 	sh := ts.shell
 	got := labels(&ts.router)
-	for _, want := range []string{"Stack", "Memory", "SIMD", "Watch", "Disasm", "More"} {
+	for _, want := range []string{"Stack", "Memory", "SIMD", "Watch", "More"} {
 		assert.Contains(t, got, want, "missing %q at 1517x1020 @ 1.3 scale", want)
 	}
 	assert.False(t, sh.tabsHiddenLeft, "nothing hidden on left at 1517x1020 @ 1.3")
@@ -417,8 +424,8 @@ func TestInspectorTabArrows(t *testing.T) {
 	sh := ts.shell
 	has := func(l string) bool { return slices.Contains(labels(&ts.router), l) }
 
-	// At standard 1280x800 all 5 pinned primary tabs + More fit without scroll arrows.
-	for _, want := range []string{"Stack", "Memory", "SIMD", "Watch", "Disasm", "More"} {
+	// At standard 1280x800 all 4 pinned primary tabs + More fit without scroll arrows.
+	for _, want := range []string{"Stack", "Memory", "SIMD", "Watch", "More"} {
 		assert.True(t, has(want), "expected %q in inspector tab bar at 1280x800", want)
 	}
 	assert.False(t, sh.tabsHiddenLeft, "nothing hidden on left at 1280x800")
@@ -460,7 +467,7 @@ func TestInspectorTabArrows(t *testing.T) {
 	assert.Equal(t, "More (3)", sh.inspectorLabels.moreLabel)
 
 	// On narrow/zoomed widths, scroll arrows appear for the pinned tabs and keep keyboard focus.
-	ts.ctrl.UpdateConfig(func(c *config.Config) { c.Accessibility.UIScale = 1.5 })
+	ts.ctrl.UpdateConfig(func(c *config.Config) { c.Accessibility.UIScale = 2 })
 	ts.w, ts.h = 1280, 800
 	ts.settle()
 	require.True(t, sh.tabsHiddenRight, "zoomed narrow inspector should hide pinned tabs on right")
@@ -480,7 +487,7 @@ func TestInspectorTabArrows(t *testing.T) {
 		assert.True(t, ts.focused(btn), "the arrow lost the focus")
 	}
 	enter(&sh.btnTabsRight, &sh.tabsHiddenRight)
-	assert.True(t, has("Disasm"))
+	assert.True(t, has("Watch"))
 	assert.Equal(t, inspectorTabStack, sh.activeInspectorTab, "scrolling chose a tab")
 	enter(&sh.btnTabsLeft, &sh.tabsHiddenLeft)
 	assert.True(t, has("Stack"))

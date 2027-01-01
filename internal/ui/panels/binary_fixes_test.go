@@ -19,7 +19,7 @@ func mainGraph(t *testing.T) *testShell {
 	t.Helper()
 	ts := newTestShell(t, nil)
 	openGraph(t, ts, buildCFGBinary(t))
-	ts.shell.btnDisasmPlace.Click()
+	ts.shell.showDisasm()
 	ts.frame()
 	ts.frame()
 	require.True(t, ts.shell.disasmFront, "not in the main panel")
@@ -86,7 +86,7 @@ func TestNavigationClearsGoToError(t *testing.T) {
 func TestStaticHeaderPartialAndBusy(t *testing.T) {
 	ts := newTestShell(t, nil)
 	openGraph(t, ts, buildCFGBinary(t))
-	ts.shell.activeInspectorTab = inspectorTabDisasm
+	ts.shell.showDisasm()
 	snap := ts.ctrl.Snapshot()
 	snap.Busy = true
 	snap.Analysis.Partial = true // a last window: partial, nothing to continue

@@ -61,7 +61,6 @@ func (s *Shell) handleActivityRailClicks(gtx layout.Context) {
 		}
 	}
 	if r.btnBinary.Clicked(gtx) {
-		s.placeDisasm(true)
 		s.showDisasm()
 	}
 	if r.btnLearn.Clicked(gtx) {

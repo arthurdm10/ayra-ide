@@ -24,7 +24,7 @@ import (
 	"gioui.org/widget/material"
 )
 
-// binaryView is what the static Disasm tab shows under its header.
+// binaryView is what the static Disassembly tab shows under its header.
 type binaryView uint8
 
 const (
@@ -282,7 +282,7 @@ func (s *Shell) binaryViewBody(gtx layout.Context, a app.Analysis, view binaryVi
 		if err != nil {
 			s.binaryMsg = err.Error()
 		} else {
-			gtx.Execute(key.FocusCmd{Tag: s.disasmTag()})
+			gtx.Execute(key.FocusCmd{Tag: &s.mainFocus})
 		}
 		gtx.Execute(op.InvalidateCmd{})
 	}
@@ -611,7 +611,7 @@ func (s *Shell) layoutBinaryContextDock(gtx layout.Context, snap app.StateSnapsh
 		if err != nil {
 			d.msg = err.Error()
 		} else {
-			tag := s.disasmTag()
+			tag := &s.mainFocus
 			if s.cfg.active {
 				tag = &s.cfg.tag
 			}

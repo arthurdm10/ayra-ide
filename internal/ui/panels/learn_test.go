@@ -443,7 +443,6 @@ func TestLearnOpenFileButton(t *testing.T) {
 	assert.Contains(t, ts.learnFrame(view("other.s"), 400), "Open other.s")
 
 	ts.command(app.CmdFocusDisassembly)
-	ts.command(app.CmdToggleDisasmMain)
 	require.True(t, ts.shell.disasmFront, "setup")
 	lp.btnOpenFile.Click()
 	ts.learnFrame(view("other.s"), 400)
@@ -469,7 +468,7 @@ func TestLearnOpenExecutableKeepsDisassembly(t *testing.T) {
 	require.NoError(t, err)
 	path := filepath.Join(ts.ctrl.Snapshot().WorkspaceRoot, "prog")
 	require.NoError(t, os.WriteFile(path, exe, 0o600))
-	ts.command(app.CmdToggleDisasmMain)
+	ts.command(app.CmdFocusDisassembly)
 	require.True(t, ts.shell.disasmFront, "setup")
 
 	snap := withLesson(ts.ctrl.Snapshot(), func(a *app.LessonView) { a.OpenFile = "prog" })

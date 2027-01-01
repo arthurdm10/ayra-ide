@@ -82,7 +82,7 @@ func staticFrame(s *Shell, snap app.StateSnapshot) func() {
 func TestStaticDisasmShownWhenIdle(t *testing.T) {
 	ctrl, shell := newStaticTestShell(t, config.DefaultConfig())
 	openTestBinary(t, ctrl)
-	shell.activeInspectorTab = inspectorTabDisasm
+	shell.showDisasm()
 
 	var router input.Router
 	var ops op.Ops
@@ -168,7 +168,7 @@ func TestBinaryKeys(t *testing.T) {
 
 	ts.press("G", key.ModCtrl)
 	ts.frame()
-	require.Equal(t, inspectorTabDisasm, ts.shell.activeInspectorTab, "Ctrl+G")
+	require.True(t, ts.shell.disasmFront, "Ctrl+G")
 	require.True(t, ts.focused(&ts.shell.gotoInput), "Ctrl+G: field focused")
 	ts.shell.gotoInput.SetText("nope")
 	ts.press(key.NameReturn, 0)
@@ -179,7 +179,7 @@ func TestBinaryKeys(t *testing.T) {
 	ts.frame()
 	require.Equal(t, from, selected(), "goto: selected")
 	require.Empty(t, ts.shell.gotoErr, "goto")
-	require.True(t, ts.focused(&ts.shell.subFocus), "goto: subFocus")
+	require.True(t, ts.focused(&ts.shell.mainFocus), "goto: mainFocus")
 	ts.press(key.NameReturn, 0) // follow
 	ts.frame()
 	require.Equal(t, to, selected(), "Enter: selected")
@@ -231,7 +231,7 @@ func TestStaticDisasmRendersAcrossThemes(t *testing.T) {
 			cfg.Theme = themeID
 			ctrl, shell := newStaticTestShell(t, cfg)
 			openTestBinary(t, ctrl)
-			shell.activeInspectorTab = inspectorTabDisasm
+			shell.showDisasm()
 			ctrl.SelectInsn(1)
 
 			var router input.Router
@@ -313,7 +313,7 @@ func TestShowEarlierCode(t *testing.T) {
 	ts := newTestShell(t, nil)
 	ts.ctrl.OpenBinary(exe)
 	waitAnalysis(t, ts.ctrl)
-	ts.shell.activeInspectorTab = inspectorTabDisasm
+	ts.shell.showDisasm()
 	ts.frame()
 	require.True(t, ts.ctrl.Snapshot().Analysis.Listing.Truncated)
 	require.NotContains(t, labels(&ts.router), label, "at the start of the file")

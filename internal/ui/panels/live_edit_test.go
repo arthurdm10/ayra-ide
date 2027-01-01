@@ -90,7 +90,7 @@ func TestLiveEditControls(t *testing.T) {
 
 	// 5. Disasm Set PC button.
 	startStoppedWithRichSnap(t, ts, snap)
-	s.activeInspectorTab = inspectorTabDisasm
+	s.showDisasm()
 	ts.frame()
 	s.disasmSetPCRows[1].Click()
 	ts.frame()

@@ -82,7 +82,6 @@ Shortcuts work wherever focus is, except that the `gdb` preset's letters act onl
 | `Ctrl+Shift+P` | `Ctrl+Shift+A` | Command Palette | `palette.open` |
 | — | — | Switch Assembler (GAS/NASM/Clang) | `toolchain.cycleAssembler` |
 | — | — | Toggle Intel/AT&T Syntax | `view.toggleSyntax` |
-| — | — | Move Disassembly to/from Main Panel | `view.toggleDisasmMain` |
 | — | — | Cycle Trace Value Format | `inspector.cycleFormat` |
 | — | — | Toggle Zebra Striping | `inspector.toggleZebra` |
 | — | — | Copy Registers as Text | `inspector.copyRegisters` |
@@ -132,7 +131,7 @@ The letters of the GDB preset and the contextual keys below cannot be changed.
 
 ## GDB preset
 
-The `gdb` preset keeps every VS Code key and adds single letters that work only while the Registers or the Stack/Memory/Disassembly panel has focus (`Ctrl+F6`, `Ctrl+Alt+G/K/M/D`). They never fire while a text field, the code editor, the find bar or the command palette has focus, so typing `i`, `o`, `c` or `f` still types.
+The `gdb` preset keeps every VS Code key and adds single letters that work only while the Registers, the Stack/Memory panel or the Disassembly tab has focus (`Ctrl+F6`, `Ctrl+Alt+G/K/M/D`). They never fire while a text field, the code editor, the find bar or the command palette has focus, so typing `i`, `o`, `c` or `f` still types.
 
 | Key | Command | ID |
 | --- | --- | --- |
@@ -143,9 +142,9 @@ The `gdb` preset keeps every VS Code key and adds single letters that work only 
 
 ## Contextual keys
 
-- `Ctrl+F6` / `Ctrl+Shift+F6` cycle focus through Explorer, Editor, Registers, Stack/Memory/Disassembly and Console (`F6` stays Interrupt). A focused panel shows a focus ring and scrolls with `↑` `↓` `PgUp` `PgDn` `Home` `End`. Some views of the disassembly differ (see below): in the **Listing**, `↑` / `↓` move the selected instruction instead of scrolling, and on the graph canvas `↑` / `↓` move the selected instruction while `PgUp` `PgDn` `Home` `End` scroll.
+- `Ctrl+F6` / `Ctrl+Shift+F6` cycle focus through Explorer, Editor, Registers, Stack/Memory and Console (`F6` stays Interrupt). A focused panel shows a focus ring and scrolls with `↑` `↓` `PgUp` `PgDn` `Home` `End`. Some views of the disassembly differ (see below): in the **Listing**, `↑` / `↓` move the selected instruction instead of scrolling, and on the graph canvas `↑` / `↓` move the selected instruction while `PgUp` `PgDn` `Home` `End` scroll.
 - `Ctrl+Shift+P` (`Ctrl+Shift+A` under `jetbrains`) opens the Command Palette: type to filter every command by title or ID, `↑` / `↓` to move, `Enter` to run, `Escape` to close. Commands marked `—` above have no default key: run them from here, or from their button or menu item where there is one.
-- `Ctrl+Tab` / `Ctrl+Shift+Tab` switch to the next and previous editor tab, wrapping around. The Disassembly tab, when it is in the main panel, comes last.
+- `Ctrl+Tab` / `Ctrl+Shift+Tab` switch to the next and previous editor tab, wrapping around. The Disassembly tab, when it is open, comes last.
 - In the static disassembly **Listing**, `↑` / `↓` move the selected instruction and `Enter` follows its call, jump or reference.
 - In the live disassembly of a debug session, `↑` / `↓` move the selected instruction instead of scrolling. Each stop selects the current instruction.
 - In the **Graph** view of a binary, `↑` / `↓` move the selected instruction, `Enter` follows a call or jump, `PgUp` / `PgDn` scroll by a canvas height, `Home` / `End` go to the top and bottom of the graph, `←` / `→` scroll sideways by a canvas width, `Tab` leaves the graph, and `Escape` returns to the listing. These keys act only while the canvas has focus. See [binary-analysis.md](binary-analysis.md#control-flow-graph).
@@ -161,9 +160,9 @@ The `gdb` preset keeps every VS Code key and adds single letters that work only 
 - While an Explorer dialog, the unsaved-changes prompt, the Breakpoint dialog or the VS Code theme import is open, `Escape` is the only shortcut that acts. While the Command Palette is open only its own key and `Escape` act; while Settings is open only `Ctrl+,` and `Escape` act, and while it records a shortcut neither does: `Escape` cancels the recording.
 - In Settings, `Enter` or `Space` opens the focused dropdown list. `Up`, `Down`, `Home` and `End` move the highlight, `Enter` or `Space` chooses it, and `Escape`, `Tab` or a click outside closes the list without a change. `Escape` closes an open list before it closes Settings.
 
-## Disassembly in the main panel
+## In the Disassembly tab
 
-While the **Disassembly** tab is in front of the source (see [binary-analysis.md](binary-analysis.md#in-the-main-panel)), commands never act on the source behind it:
+While the **Disassembly** tab is in front of the source (see [binary-analysis.md](binary-analysis.md#the-disassembly-tab)), commands never act on the source behind it:
 
 | Command | Acts on |
 | --- | --- |
@@ -172,7 +171,7 @@ While the **Disassembly** tab is in front of the source (see [binary-analysis.md
 | Find in File | Search Disassembly, in a static listing |
 | Edit or Enable/Disable Breakpoint, Run Through This Line, Trace This Line, Replace, Rename Symbol, Undo Last Rename, Format Document, Toggle Comment, Go to Definition, Find References | nothing: the Console says that a source tab is needed |
 
-In a static disassembly the selected instruction counts only in the **Listing** and **Graph** views, which show it. Run, Debug, the step commands and Save work as they do on the source. `Escape` goes from the graph to the listing, and from there to the source; `Ctrl+W` moves the panel back to the inspector. The panel takes the editor's place in the `Ctrl+F6` order, and the `gdb` preset's letters work in it.
+In a static disassembly the selected instruction counts only in the **Listing** and **Graph** views, which show it. Run, Debug, the step commands and Save work as they do on the source. `Escape` goes from the graph to the listing, and from there to the source; `Ctrl+W` closes the tab. The disassembly takes the editor's place in the `Ctrl+F6` order, and the `gdb` preset's letters work in it.
 
 ## Undo
 

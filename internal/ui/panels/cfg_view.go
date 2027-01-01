@@ -78,7 +78,7 @@ func (v *cfgView) screen(col, row float32) f32.Point {
 	return f32.Pt((col+cfgMarginCols)*v.cw-v.off.X, (row+cfgMarginRows)*v.ch-v.off.Y)
 }
 
-// graphActive reports whether the Disasm view selected is the graph.
+// graphActive reports whether the disassembly view selected is the graph.
 func (s *Shell) graphActive(snap app.StateSnapshot) bool {
 	a := snap.Analysis
 	return staticDisasmShown(snap) && a.Listing != nil && s.shownView(a) == viewGraph
@@ -94,13 +94,13 @@ func (s *Shell) syncGraphView(snap app.StateSnapshot) {
 	s.cfg.active = active
 	s.cfg.pc = snap.BinaryPC
 	s.cfg.paused = snap.BinaryDebug && snap.DebugState == app.DebugStopped && snap.BinaryPCInside
-	s.ctrl.SetGraphOpen(active && s.disasmVisible())
+	s.ctrl.SetGraphOpen(active && s.disasmFront)
 }
 
 // escapeGraph returns to the listing.
 func (s *Shell) escapeGraph(gtx layout.Context, snap app.StateSnapshot) {
 	s.showBinaryView(snap.Analysis, viewListing)
-	s.focusDisasm(gtx, s.disasmTag())
+	s.focusDisasm(gtx, &s.mainFocus)
 }
 
 func (v *cfgView) zoomText() string {
@@ -118,7 +118,7 @@ func (s *Shell) updateCFGButtons(gtx layout.Context, a app.Analysis) {
 		// The References view lists what refers to the selection.
 		s.ctrl.SelectInsn(g.Blocks[0].First)
 		s.showBinaryView(a, viewRefs)
-		s.focusDisasm(gtx, s.disasmTag())
+		s.focusDisasm(gtx, &s.mainFocus)
 	}
 	if s.cfg.btnOut.Clicked(gtx) {
 		z := s.cfg.scale()

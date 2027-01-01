@@ -198,7 +198,6 @@ type Shell struct {
 	btnTabMemory       widget.Clickable
 	btnTabSIMD         widget.Clickable
 	btnTabWatch        widget.Clickable
-	btnTabDisasm       widget.Clickable
 	btnTabMore         widget.Clickable
 	inspectorMoreMenu  components.ContextMenu
 	inspectorLabels    inspectorTabLabels
@@ -285,14 +284,14 @@ type Shell struct {
 	btnMemASCII  widget.Clickable
 	memList      widget.List
 
-	// Disassembly inspector controls
-	disasmMain      bool          // the panel is a tab of the main panel, not of the inspector
-	disasmFront     bool          // that tab is in front of the source; implies disasmMain
+	// Disassembly tab of the main panel
+	disasmOpen      bool          // the tab is in the strip
+	disasmFront     bool          // that tab is in front of the source; implies disasmOpen
 	disasmShown     disasmContent // what the last frame drew
 	seenReveal      uint64        // the last Reveal.Seq seen, applied to the editor or not
+	seenOpen        uint64        // the last Analysis.OpenSeq seen
 	seenStep        lessonStep
 	stripAction     components.TabActionKind // a click on that tab, for the next frame
-	btnDisasmPlace  widget.Clickable         // Open in main, or Dock
 	btnDisasmCopy   widget.Clickable
 	btnDisasmSyntax widget.Clickable
 	disasmList      widget.List
@@ -365,7 +364,7 @@ type Shell struct {
 	pressedTag   event.Tag
 	regFocus     panelTag
 	subFocus     panelTag
-	mainFocus    panelTag // the disassembly while it is in the main panel
+	mainFocus    panelTag // the disassembly
 	consoleFocus panelTag
 	lastPanel    panelID
 
@@ -1215,7 +1214,7 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 	case app.CmdCloseFolder:
 		s.ctrl.CloseFolder()
 	case app.CmdOpenBinary:
-		s.focusDisasm(gtx, s.disasmTag()) // where the result shows
+		s.focusDisasm(gtx, &s.mainFocus) // where the result shows
 		s.explorer.BrowseBinary(s.ctrl, snap.WorkspaceRoot)
 		return false
 	case app.CmdCloseBinary:
@@ -1420,14 +1419,8 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		s.focusPanel(gtx, panelInspector)
 		return false
 	case app.CmdFocusDisassembly:
-		if !s.disasmMain {
-			s.inspectorHidden = false
-		}
 		s.showDisasm()
-		s.focusPanel(gtx, s.disasmPanel())
-		return false
-	case app.CmdToggleDisasmMain:
-		s.moveDisasm(gtx, !s.disasmMain)
+		s.focusPanel(gtx, panelEditor)
 		return false
 	case app.CmdFocusSIMD:
 		s.inspectorHidden = false
@@ -1480,7 +1473,7 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 			return false
 		}
 		if s.disasmFront {
-			s.moveDisasm(gtx, false)
+			s.closeDisasm()
 			return false
 		}
 		// Refresh even when the close is held back, so the
@@ -1677,7 +1670,6 @@ func (s *Shell) handleClicks(gtx layout.Context, snap app.StateSnapshot) bool {
 		{s.btnTraceFormat.Clicked(gtx), app.CmdCycleRegFormat},
 		{s.btnRegCopy.Clicked(gtx), app.CmdCopyRegisters},
 		{s.btnSIMDFmt.Clicked(gtx), app.CmdCycleSIMDFormat},
-		{s.btnDisasmPlace.Clicked(gtx), app.CmdToggleDisasmMain},
 		{s.btnMemASCII.Clicked(gtx), app.CmdMemoryASCII},
 		{s.btnConsoleMode.Clicked(gtx), app.CmdConsoleGDBMode},
 		{s.btnClearLogs.Clicked(gtx), app.CmdConsoleClear},
@@ -1717,9 +1709,6 @@ func (s *Shell) handleClicks(gtx layout.Context, snap app.StateSnapshot) bool {
 	}
 	if s.btnTabMemory.Clicked(gtx) {
 		s.activeInspectorTab = inspectorTabMemory
-	}
-	if s.btnTabDisasm.Clicked(gtx) {
-		s.activeInspectorTab = inspectorTabDisasm
 	}
 	if s.btnTabSIMD.Clicked(gtx) {
 		s.activeInspectorTab = inspectorTabSIMD
@@ -1846,7 +1835,7 @@ func (s *Shell) handleClicks(gtx layout.Context, snap app.StateSnapshot) bool {
 	for i := range s.disasmRows {
 		if s.disasmRows[i].Clicked(gtx) && i < len(snap.Debug.Disasm) {
 			s.selectLive(snap.Debug.Disasm[i].Address)
-			gtx.Execute(key.FocusCmd{Tag: s.disasmTag()}) // for the arrows
+			gtx.Execute(key.FocusCmd{Tag: &s.mainFocus}) // for the arrows
 			changed = true
 		}
 	}

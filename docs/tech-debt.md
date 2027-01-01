@@ -89,7 +89,7 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 - **Where:** `insnsBefore` in `internal/debug/disasm.go`.
 - **What was done:** x86 code cannot be read backward, so the listing before the program counter starts at an instruction seen before or at the start of the function, and GDB disassembles the code from there in pieces of 2 KiB.
-- **Ceiling:** the walk may take 1 s. After that, the Disasm tab starts at the current instruction for this stop. It happens only for a stop that is very far into a function and near no earlier stop.
+- **Ceiling:** the walk may take 1 s. After that, the Disassembly tab starts at the current instruction for this stop. It happens only for a stop that is very far into a function and near no earlier stop.
 - **Upgrade path:** start from the nearest line of the program's line table.
 
 ## Sizes of plain labels and data are estimated from address gaps

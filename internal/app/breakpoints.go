@@ -416,7 +416,7 @@ func (c *Controller) ToggleDisasmBreakpoint(line debug.DisasmLine) {
 
 // disasmBreakpointsLocked reconciles the last stop snapshot's resolved
 // breakpoint addresses with live source and address breakpoint toggles so the
-// Disasm panel updates immediately while paused. A disabled breakpoint, which
+// Disassembly panel updates immediately while paused. A disabled breakpoint, which
 // the debugger does not know, is at the first address of its line. shown is the
 // listing on display when it is not the live one, but that of an earlier stop.
 func (c *Controller) disasmBreakpointsLocked(shown []debug.DisasmLine) map[uint64]BreakpointMark {

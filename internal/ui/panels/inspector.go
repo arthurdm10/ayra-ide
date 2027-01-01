@@ -32,7 +32,6 @@ const (
 	inspectorTabMemory
 	inspectorTabSIMD
 	inspectorTabWatch
-	inspectorTabDisasm
 	inspectorTabTrace
 	inspectorTabHistory
 	inspectorTabVMMap
@@ -166,7 +165,7 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 					return dims
 				}),
 
-				// Resizable Registers (top) / Stack|Memory|Disasm|SIMD|Watch tabs (bottom)
+				// Resizable Registers (top) / Stack|Memory|SIMD|Watch tabs (bottom)
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					s.fitInspectorSplit(gtx, snap, roomy)
 					ratio := s.inspectorSplit.Ratio
@@ -207,8 +206,6 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 							switch s.activeInspectorTab {
 							case inspectorTabMemory:
 								list = &s.memList
-							case inspectorTabDisasm:
-								list = s.disasmScrollList(snap)
 							case inspectorTabSIMD:
 								list = &s.simdList
 							case inspectorTabWatch:
@@ -224,7 +221,6 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 								// The callout strip is already off Max.Y.
 								strip := s.calloutHeight(gtx, panelInspector)
 								var tabBarH int
-								inlineDisasmPlace := s.activeInspectorTab == inspectorTabDisasm && gtx.Constraints.Max.X >= gtx.Dp(400)
 								dims := layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 										d := s.layoutInspectorTabBar(gtx, snap)
@@ -238,22 +234,10 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 										return components.HDivider(gtx, p.Border)
 									}),
-									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										if s.activeInspectorTab != inspectorTabDisasm || inlineDisasmPlace {
-											return layout.Dimensions{}
-										}
-										return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(2), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-											return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-												return components.CompactButton(gtx, s.th, config.SectionStack, &s.btnDisasmPlace, "Open in main", p.Text, false)
-											})
-										})
-									}),
 									layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 										switch s.activeInspectorTab {
 										case inspectorTabMemory:
 											return s.layoutMemory(gtx, snap)
-										case inspectorTabDisasm:
-											return s.layoutDisasm(gtx, snap)
 										case inspectorTabSIMD:
 											return s.layoutSIMD(gtx, snap)
 										case inspectorTabWatch:
@@ -388,8 +372,8 @@ func (s *Shell) lowerHasFocus(gtx layout.Context) bool {
 	}
 
 	for _, tag := range [...]event.Tag{
-		&s.subFocus, &s.btnTabStack, &s.btnTabMemory, &s.btnTabSIMD, &s.btnTabWatch, &s.btnTabDisasm, &s.btnTabMore,
-		&s.btnTabsLeft, &s.btnTabsRight, &s.btnDisasmPlace, &s.btnSubCopy,
+		&s.subFocus, &s.btnTabStack, &s.btnTabMemory, &s.btnTabSIMD, &s.btnTabWatch, &s.btnTabMore,
+		&s.btnTabsLeft, &s.btnTabsRight, &s.btnSubCopy,
 		&s.memInput, &s.memWriteAddr, &s.memWriteHex, &s.btnMemWrite,
 		&s.btnMemRSP, &s.btnMemRBP, &s.btnMemRIP, &s.btnMemRSI, &s.btnMemRDI,
 		&s.btnMemG1, &s.btnMemG2, &s.btnMemG4, &s.btnMemG8, &s.btnMemASCII,
@@ -411,30 +395,7 @@ func (s *Shell) lowerHasFocus(gtx layout.Context) bool {
 			return true
 		}
 	}
-	// The disassembly's widgets are here unless it stands in the main panel.
-	if !s.disasmMain && s.disasmHasFocus(gtx) {
-		return true
-	}
 	return s.regSplit.lower
-}
-
-func (s *Shell) disasmHasFocus(gtx layout.Context) bool {
-	for _, tag := range [...]event.Tag{
-		&s.btnDisasmSyntax, &s.btnOpenBinary, &s.btnDebugBinary, &s.btnContinueList, &s.btnEarlierList,
-		&s.btnBinaryBack, &s.btnBinaryFwd, &s.btnCloseBinary, &s.binaryFilter, &s.binaryArgs, &s.gotoInput,
-	} {
-		if gtx.Focused(tag) {
-			return true
-		}
-	}
-	for i := range s.staticRows {
-		r := &s.staticRows[i]
-		if gtx.Focused(&r.click) || gtx.Focused(&r.follow) || gtx.Focused(&r.bp) || gtx.Focused(&r.run) || gtx.Focused(&r.setPC) {
-			return true
-		}
-	}
-	return anyFocused(gtx, s.viewTabs[:]) || anyFocused(gtx, s.disasmRows) || anyFocused(gtx, s.disasmBPRows) ||
-		anyFocused(gtx, s.disasmAddrRows) || anyFocused(gtx, s.disasmRunRows) || anyFocused(gtx, s.disasmSetPCRows)
 }
 
 func anyFocused(gtx layout.Context, btns []widget.Clickable) bool {
@@ -1390,7 +1351,6 @@ func (s *Shell) inspectorTabsWidth(gtx layout.Context, tabs []inspectorTabItem) 
 }
 
 func (s *Shell) layoutInspectorTabBar(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
-	inlineDisasmPlace := s.activeInspectorTab == inspectorTabDisasm && gtx.Constraints.Max.X >= gtx.Dp(400)
 	narrow := gtx.Constraints.Max.X < gtx.Dp(220) // no room for both More and a tab
 	p := s.th.Palette
 	s.inspectorLabels.sync(snap, s.activeInspectorTab)
@@ -1430,13 +1390,8 @@ func (s *Shell) layoutInspectorTabBar(gtx layout.Context, snap app.StateSnapshot
 		{&s.btnTabMemory, "Memory", inspectorTabMemory},
 		{&s.btnTabSIMD, "SIMD", inspectorTabSIMD},
 		{&s.btnTabWatch, lbls.watchLabel, inspectorTabWatch},
-		{&s.btnTabDisasm, "Disasm", inspectorTabDisasm},
 	}
 	tabs := all[:]
-	if s.disasmMain {
-		i := tabIndex(tabs, inspectorTabDisasm)
-		tabs = slices.Delete(tabs, i, i+1)
-	}
 	// The pinned strip scrolls only when it outgrows a narrow or zoomed inspector.
 	s.inspectorTabs.Axis = layout.Horizontal
 	pos := s.inspectorTabs.Position
@@ -1520,14 +1475,6 @@ func (s *Shell) layoutInspectorTabBar(gtx layout.Context, snap app.StateSnapshot
 								return components.CompactIconButton(gtx, s.th, config.SectionStack, &s.btnTabMore, components.IconTreeExpanded, lbls.moreLabel, moreAccent, false)
 							}
 							return components.CompactMenuButton(gtx, s.th, config.SectionStack, &s.btnTabMore, lbls.moreLabel, moreAccent, overflowActive)
-						})
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						if !inlineDisasmPlace {
-							return layout.Dimensions{}
-						}
-						return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return components.CompactButton(gtx, s.th, config.SectionStack, &s.btnDisasmPlace, "Open in main", p.Text, false)
 						})
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {

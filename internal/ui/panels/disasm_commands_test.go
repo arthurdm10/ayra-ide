@@ -14,11 +14,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// liveMain is liveShell with the panel in the main panel.
+// liveMain is liveShell with the focus on the disassembly.
 func liveMain(t testing.TB) *testShell {
 	t.Helper()
 	ts := liveShell(t)
-	ts.command(app.CmdToggleDisasmMain)
+	ts.command(app.CmdFocusDisassembly)
 	return ts
 }
 
@@ -168,7 +168,7 @@ func TestDisasmCommandMessages(t *testing.T) {
 	want(t, liveMain(t), app.CmdFind, "[disasm] Find in File needs a source tab")
 
 	empty := newTestShell(t, nil)
-	empty.command(app.CmdToggleDisasmMain)
+	empty.command(app.CmdFocusDisassembly)
 	want(t, empty, app.CmdToggleBreakpoint, "[disasm] select an instruction first")
 	want(t, empty, app.CmdFind, "[disasm] Find in File needs a source tab")
 }

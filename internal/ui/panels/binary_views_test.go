@@ -60,7 +60,7 @@ func TestBinaryViewsRender(t *testing.T) {
 			ctrl, shell := newStaticTestShell(t, cfg)
 			ctrl.OpenBinary(exe)
 			waitAnalysis(t, ctrl)
-			shell.activeInspectorTab = inspectorTabDisasm
+			shell.showDisasm()
 
 			var router input.Router
 			var ops op.Ops
@@ -165,7 +165,7 @@ func TestReferencesAndSearchViews(t *testing.T) {
 	}
 	shell.dispatch(newTestLayoutContext(&ops, &router, 500, 600), app.CmdBinarySearch, ctrl.Snapshot())
 	require.Equal(t, viewSearch, shell.binaryView)
-	require.Equal(t, inspectorTabDisasm, shell.activeInspectorTab)
+	require.True(t, shell.disasmFront)
 	shell.binaryFilter.SetText("RET")
 	frame()
 	deadline := time.Now().Add(10 * time.Second)
