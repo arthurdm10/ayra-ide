@@ -190,6 +190,7 @@ func (s *Shell) layoutDebugSidebar(gtx layout.Context, snap app.StateSnapshot) l
 		}
 	}
 
+	catching := snap.SyscallCatch // its closure reaches the heap, and would take all of snap with it
 	sectionHeader := func(gtx layout.Context, title string, right layout.Widget) layout.Dimensions {
 		return layout.Inset{Top: unit.Dp(8), Bottom: unit.Dp(4), Left: unit.Dp(10), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
@@ -324,7 +325,7 @@ func (s *Shell) layoutDebugSidebar(gtx layout.Context, snap app.StateSnapshot) l
 								var buf [4]layout.FlexChild
 								items := buf[:0]
 								items = append(items, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return components.CompactButton(gtx, s.th, config.SectionWorkspace, &ds.btnCatch, "Catch Syscalls", p.Accent, snap.SyscallCatch)
+									return components.CompactButton(gtx, s.th, config.SectionWorkspace, &ds.btnCatch, "Catch Syscalls", p.Accent, catching)
 								}))
 								if ds.sysSummary != "" {
 									items = append(items, layout.Rigid(func(gtx layout.Context) layout.Dimensions {

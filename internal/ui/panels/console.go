@@ -240,8 +240,9 @@ func (s *Shell) layoutConsole(gtx layout.Context, snap app.StateSnapshot) layout
 	showInput := s.consoleInputShown(gtx, snap)
 	refsLabel := fmt.Sprintf("References (%d)", len(snap.References))
 
-	var children []layout.FlexChild
-	children = append(children,
+	// A fixed list: closures in a slice that grows reach the heap, and would take
+	// all of snap with them.
+	children := [...]layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Background{}.Layout(gtx,
 				func(gtx layout.Context) layout.Dimensions {
@@ -338,16 +339,18 @@ func (s *Shell) layoutConsole(gtx layout.Context, snap app.StateSnapshot) layout
 				})
 			})
 		}),
-	)
-	if showInput {
-		children = append(children,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return components.HDivider(gtx, p.Border)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return s.layoutConsoleInput(gtx, snap)
-			}),
-		)
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if !showInput {
+				return layout.Dimensions{}
+			}
+			return components.HDivider(gtx, p.Border)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if !showInput {
+				return layout.Dimensions{}
+			}
+			return s.layoutConsoleInput(gtx, snap)
+		}),
 	}
 
 	return layout.Background{}.Layout(gtx,
@@ -356,7 +359,7 @@ func (s *Shell) layoutConsole(gtx layout.Context, snap app.StateSnapshot) layout
 			return layout.Dimensions{Size: gtx.Constraints.Max}
 		},
 		func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children[:]...)
 		},
 	)
 }

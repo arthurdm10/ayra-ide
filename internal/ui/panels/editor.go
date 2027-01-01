@@ -169,39 +169,51 @@ func caretAfterRewrite(old, text []rune, caret int) int {
 
 func (s *Shell) rehighlight() {
 	text := s.sourceText()
-	s.syntaxTokens = s.syntaxTokens[:0]
-	conceal := s.concealingAnchors
-	byteOff, runeOff := 0, 0
-	for _, t := range s.sourceTokens(text) {
-		if t.Kind == lang.TokenComment && conceal {
-			for runeOff < t.Start && byteOff < len(text) {
-				_, sz := utf8.DecodeRuneInString(text[byteOff:])
-				byteOff += sz
-				runeOff++
-			}
-			endByte, endRune := byteOff, runeOff
-			for endRune < t.End && endByte < len(text) {
-				_, sz := utf8.DecodeRuneInString(text[endByte:])
-				endByte += sz
-				endRune++
-			}
-			s.syntaxTokens = appendCommentTokens(s.syntaxTokens, text[byteOff:endByte], t.Start, true)
-			byteOff, runeOff = endByte, endRune
-			continue
-		}
-		scope := uitheme.ScopeForToken(t.Kind)
-		if scope == "" {
-			continue
-		}
-		s.syntaxTokens = append(s.syntaxTokens, gvsyntax.Token{
-			Start: t.Start,
-			End:   t.End,
-			Scope: scope,
-		})
+	tokens := s.sourceTokens(text)
+	if s.concealingAnchors {
+		s.syntaxTokens = appendConcealedTokens(s.syntaxTokens[:0], text, tokens)
+	} else {
+		s.syntaxTokens = appendSyntaxTokens(s.syntaxTokens[:0], tokens)
 	}
 	s.editor.SetSyntaxTokens(s.syntaxTokens...)
 	s.refreshFolds()
 	s.applyTutorialHighlightsFromPtr()
+}
+
+// appendSyntaxTokens appends the styled tokens to dst. It runs over the whole
+// source at every edit, so lesson-only work belongs in appendConcealedTokens.
+func appendSyntaxTokens(dst []gvsyntax.Token, tokens []lang.Token) []gvsyntax.Token {
+	for _, t := range tokens {
+		if scope := uitheme.ScopeForToken(t.Kind); scope != "" {
+			dst = append(dst, gvsyntax.Token{Start: t.Start, End: t.End, Scope: scope})
+		}
+	}
+	return dst
+}
+
+// appendConcealedTokens is appendSyntaxTokens with the @anchors in comments hidden.
+func appendConcealedTokens(dst []gvsyntax.Token, text string, tokens []lang.Token) []gvsyntax.Token {
+	byteOff, runeOff := 0, 0
+	for i, t := range tokens {
+		if t.Kind != lang.TokenComment {
+			dst = appendSyntaxTokens(dst, tokens[i:i+1])
+			continue
+		}
+		for runeOff < t.Start && byteOff < len(text) {
+			_, sz := utf8.DecodeRuneInString(text[byteOff:])
+			byteOff += sz
+			runeOff++
+		}
+		endByte, endRune := byteOff, runeOff
+		for endRune < t.End && endByte < len(text) {
+			_, sz := utf8.DecodeRuneInString(text[endByte:])
+			endByte += sz
+			endRune++
+		}
+		dst = appendCommentTokens(dst, text[byteOff:endByte], t.Start, true)
+		byteOff, runeOff = endByte, endRune
+	}
+	return dst
 }
 
 func (s *Shell) layoutEditorPane(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
@@ -318,7 +330,9 @@ func (s *Shell) layoutEditorTabControls(gtx layout.Context, snap app.StateSnapsh
 	showDisk := hasActive && (activeTab.Deleted || activeTab.Conflict)
 	showSyscall := s.activeSyscallLabel != ""
 	showBP := len(snap.Breakpoints) > 0
-	showCov := snap.CoverageCount > 0
+	// The closures below reach the heap, and would take all of snap with them.
+	covCount, inlaysOn := snap.CoverageCount, snap.ShowInlays
+	showCov := covCount > 0
 	showInlays := len(snap.History) > 0
 	showAnchors := s.tutorialPtr != nil && s.tutorialPtr.Active != nil
 	showSave := hasActive && !activeTab.Scratch && activeTab.Dirty
@@ -366,16 +380,16 @@ func (s *Shell) layoutEditorTabControls(gtx layout.Context, snap app.StateSnapsh
 	}
 	if showCov {
 		add(layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.CompactButtonWithIcon(gtx, s.th, config.SectionWorkspace, &s.btnClearCov, components.IconCheck, fmt.Sprintf("Clear Coverage (%d)", snap.CoverageCount), p.Accent, false)
+			return components.CompactButtonWithIcon(gtx, s.th, config.SectionWorkspace, &s.btnClearCov, components.IconCheck, fmt.Sprintf("Clear Coverage (%d)", covCount), p.Accent, false)
 		}))
 	}
 	if showInlays {
 		label := "Inlays: off"
-		if snap.ShowInlays {
+		if inlaysOn {
 			label = "Inlays: on"
 		}
 		add(layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.CompactButton(gtx, s.th, config.SectionWorkspace, &s.btnToggleInlays, label, p.Accent, snap.ShowInlays)
+			return components.CompactButton(gtx, s.th, config.SectionWorkspace, &s.btnToggleInlays, label, p.Accent, inlaysOn)
 		}))
 	}
 	if showAnchors {
