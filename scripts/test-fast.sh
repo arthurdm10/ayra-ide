@@ -132,7 +132,7 @@ for p in "${slow[@]}"; do
 done
 check
 
-ran=$(cat "${logs[@]}" | grep -cE '^--- (PASS|FAIL|SKIP)')
+ran=$(cat /dev/null "${logs[@]}" | grep -cE '^--- (PASS|FAIL|SKIP)') # a part of a large n may have no shard
 if [ "$ran" != "$total" ]; then
 	rc=1
 	echo "FAIL shards ran $ran of $total tests"
@@ -143,5 +143,7 @@ if [ "${NO_SKIP:-}" = 1 ] && [ "$skipped" != 0 ]; then
 	echo "FAIL skipped tests count as failures:"
 	grep -H -B1 -E -- '--- SKIP' "${logs[@]}" "$out/rest.log" # the reason is on the line before
 fi
-echo "test-fast: $([ $rc = 0 ] && echo PASS || echo FAIL), $ran/$total sharded tests, $skipped skipped"
+# A part says that it is one: PART left in the environment must not look like a whole run.
+((parts > 1)) && only=", part $PART only" || only=
+echo "test-fast: $([ $rc = 0 ] && echo PASS || echo FAIL), $ran/$total sharded tests, $skipped skipped$only"
 exit $rc

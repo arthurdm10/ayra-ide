@@ -95,6 +95,9 @@ bench-window:
 # what is added to ci runs there too, and the tests stay in ci-test.
 ci: ci-static ci-test
 
+# Under make -j the tests wait for ci-static: each of the two uses every core.
+.NOTPARALLEL: ci
+
 ci-test:
 	$(MAKE) test-fast RACE=1 NO_SKIP=1
 
