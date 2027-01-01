@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Changed
+- The Console sits below the editor only, so the sidebar and the inspector run the full height and show more registers and stack. In a narrow Console the log filters move to a second line.
 - **Visual overhaul toward modern workbench chrome:** added a slim left vertical **Activity Rail** (**Code**, **Debug** with active count badge, **Binary**, **Learn** with lesson count badge, and **Prefs** at bottom) alongside a collapsible **Debug Sidebar** (**Breakpoints**, **Watchpoints**, and **Syscall Catchpoints**); replaced the Explorer's wrapping header/action bars with a single-row workspace header and **Files | Outline | Search** segmented control; unified the top toolbar with an `x86-64` badge, segmented **GAS | NASM | Clang** switcher, dot-badged execution status capsule, and **Toggle Inspector** button; added leading vector icons to debug stepping controls; redesigned **RFLAGS** into stacked rounded tile cards with a subtle idle helper card and **REGISTERS** with midpoint-spaced 64-bit hex (`0x00000000 00000000`), always-dimmed leading zeros, segmented **HEX | DEC | BIN** toggle, and icon-only copy actions; switched lower inspector and Console tabs to compact underline strip tabs and capsule filter chips so all five primary inspector tabs plus **More** fit on one row at `130%` scale; and gave **Stack** headers `CURRENT`/`CALLER` pills plus a **Return-Address Guard Ready** idle card.
 - **Pane widths follow the window:** until a divider is dragged, the inspector and sidebar take the width their content needs and the editor gets the rest, instead of fixed shares.
 - **Pinned lower inspector tabs with `More` menu, focused Learn workspace, and filterable contextual Console:** pinned **Stack**, **Memory**, **SIMD**, **Watch**, and **Disasm** in the lower inspector and moved **Trace**, **History**, and **VMMap** into a **More** menu with live activity counts; streamlined active lessons with a compact **Lessons · Lesson N/M · Files** header, adaptive editor/inspector split sizing, calm soft-tint + 3 dp gutter accent bar highlights, and visual `@anchor` concealment (toggleable via **@anchors**); and added **All logs / Program I/O / Debugger / Errors** filter chips to the Console while collapsing the idle `stdin` bar behind an **Input** toggle until a session runs or is focused.
@@ -218,6 +219,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- At high zoom, a slightly taller window could show fewer register or memory rows, or none, in the inspector.
 - Following a jump in a short disassembly pane could leave its destination out of view.
 - The console input field ran past the right edge of the window.
 - The sidebar stayed wide after leaving the **Learn** tab.

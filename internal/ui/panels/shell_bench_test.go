@@ -112,7 +112,7 @@ var frameScenarios = []frameScenario{
 			return ts
 		},
 		atRest: true,
-		budget: 886,
+		budget: 991,
 	},
 	{
 		// The banner of a syscall, a preview in every row, and a card.
@@ -137,7 +137,7 @@ var frameScenarios = []frameScenario{
 			return ts
 		},
 		atRest: true,
-		budget: 901,
+		budget: 997,
 	},
 	{
 		// A Watch tab with more values than fit.
@@ -153,7 +153,7 @@ var frameScenarios = []frameScenario{
 			return ts
 		},
 		atRest: true,
-		budget: 886,
+		budget: 993,
 	},
 	{
 		name:   "disasm",

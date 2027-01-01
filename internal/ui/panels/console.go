@@ -7,12 +7,14 @@ import (
 	"github.com/arthurdm10/ayra-ide/internal/config"
 	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 	"github.com/arthurdm10/ayra-ide/internal/ui/components"
+	"image"
 	"strings"
 
 	"gioui.org/font"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/unit"
 	"gioui.org/widget"
@@ -94,6 +96,112 @@ func (s *Shell) consoleInputShown(gtx layout.Context, snap app.StateSnapshot) bo
 	return consoleInputEnabled(snap) || s.consoleInputPinned || s.gdbConsoleMode || gtx.Focused(&s.consoleInput)
 }
 
+// layoutConsolePane lays out the Console below the editor, with what the editor
+// changed in this frame.
+func (s *Shell) layoutConsolePane(gtx layout.Context) layout.Dimensions {
+	snap, _ := s.refreshState()
+	list := &s.consoleList
+	if s.activeConsoleTab == consoleTabRefs {
+		list = &s.refList
+	}
+	return s.panelFrame(gtx, panelConsole, list, func(gtx layout.Context) layout.Dimensions {
+		return s.layoutConsole(gtx, snap)
+	})
+}
+
+// layoutConsoleHeader lays out the tabs, log filters and buttons on one line. In
+// a narrow pane the filters get a line of their own, and in one too narrow for
+// that too, everything is on one line that scrolls sideways.
+func (s *Shell) layoutConsoleHeader(gtx layout.Context, refsLabel string, showInput bool) layout.Dimensions {
+	p := s.th.Palette
+	gap, width := gtx.Dp(6), gtx.Constraints.Max.X
+	free := gtx
+	free.Constraints = layout.Constraints{Max: image.Pt(1<<20, gtx.Constraints.Max.Y)}
+
+	type item struct {
+		call op.CallOp
+		size image.Point
+	}
+	var items [8]item
+	n, lineH := 0, 0
+	add := func(w layout.Widget) {
+		m := op.Record(gtx.Ops)
+		size := w(free).Size
+		items[n] = item{m.Stop(), size}
+		n++
+		lineH = max(lineH, size.Y)
+	}
+	add(func(gtx layout.Context) layout.Dimensions {
+		return components.StripTab(gtx, s.th, config.SectionConsole, &s.btnConsoleTabLogs, "Console", s.activeConsoleTab == consoleTabLogs)
+	})
+	add(func(gtx layout.Context) layout.Dimensions {
+		return components.StripTab(gtx, s.th, config.SectionConsole, &s.btnConsoleTabRefs, refsLabel, s.activeConsoleTab == consoleTabRefs)
+	})
+	tabs := n
+	if s.activeConsoleTab == consoleTabLogs {
+		for _, f := range [...]struct {
+			btn    *widget.Clickable
+			label  string
+			filter consoleFilter
+		}{
+			{&s.btnFilterAll, "All logs", consoleFilterAll},
+			{&s.btnFilterIO, "Program I/O", consoleFilterIO},
+			{&s.btnFilterDebug, "Debugger", consoleFilterDebug},
+			{&s.btnFilterErrors, "Errors", consoleFilterErrors},
+		} {
+			add(func(gtx layout.Context) layout.Dimensions {
+				return components.FilterChip(gtx, s.th, config.SectionConsole, f.btn, f.label, s.consoleFilter == f.filter)
+			})
+		}
+	}
+	filters := n
+	inputAccent := p.TextMuted
+	if showInput {
+		inputAccent = p.Accent
+	}
+	add(func(gtx layout.Context) layout.Dimensions {
+		return components.CompactButton(gtx, s.th, config.SectionConsole, &s.btnConsoleInputToggle, "Input", inputAccent, showInput)
+	})
+	add(func(gtx layout.Context) layout.Dimensions {
+		return components.CompactButton(gtx, s.th, config.SectionConsole, &s.btnClearLogs, "Clear", p.TextMuted, false)
+	})
+
+	measure := func(items []item) int {
+		w := gap * max(len(items)-1, 0)
+		for _, it := range items {
+			w += it.size.X
+		}
+		return w
+	}
+	place := func(x, y int, items []item) {
+		for _, it := range items {
+			off := op.Offset(image.Pt(x, y+(lineH-it.size.Y)/2)).Push(gtx.Ops)
+			it.call.Add(gtx.Ops)
+			off.Pop()
+			x += it.size.X + gap
+		}
+	}
+	all, buttons := items[:n], items[filters:n]
+	right := width - measure(buttons)
+	switch {
+	case measure(all) <= width:
+		place(0, 0, items[:filters])
+		place(right, 0, buttons)
+	case measure(items[:tabs])+gap <= right && measure(items[tabs:filters]) <= width:
+		place(0, 0, items[:tabs])
+		place(right, 0, buttons)
+		place(0, lineH+gap, items[tabs:filters])
+		return layout.Dimensions{Size: image.Pt(width, 2*lineH+gap)}
+	default:
+		gtx.Constraints = layout.Exact(image.Pt(width, lineH))
+		return s.consoleHeader.Layout(gtx, 1, func(gtx layout.Context, _ int) layout.Dimensions {
+			place(0, 0, all)
+			return layout.Dimensions{Size: image.Pt(measure(all), lineH)}
+		})
+	}
+	return layout.Dimensions{Size: image.Pt(width, lineH)}
+}
+
 func (s *Shell) layoutConsole(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
 	p := s.th.Palette
 
@@ -132,12 +240,6 @@ func (s *Shell) layoutConsole(gtx layout.Context, snap app.StateSnapshot) layout
 	showInput := s.consoleInputShown(gtx, snap)
 	refsLabel := fmt.Sprintf("References (%d)", len(snap.References))
 
-	filterChip := func(btn *widget.Clickable, label string, f consoleFilter) layout.FlexChild {
-		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.FilterChip(gtx, s.th, config.SectionConsole, btn, label, s.consoleFilter == f)
-		})
-	}
-
 	var children []layout.FlexChild
 	children = append(children,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -148,49 +250,7 @@ func (s *Shell) layoutConsole(gtx layout.Context, snap app.StateSnapshot) layout
 				func(gtx layout.Context) layout.Dimensions {
 					gtx = fullWidth(gtx)
 					return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						var hdrBuf [20]layout.FlexChild
-						hdr := hdrBuf[:0]
-						hdr = append(hdr,
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return components.StripTab(gtx, s.th, config.SectionConsole, &s.btnConsoleTabLogs, "Console", s.activeConsoleTab == consoleTabLogs)
-							}),
-							layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return components.StripTab(gtx, s.th, config.SectionConsole, &s.btnConsoleTabRefs, refsLabel, s.activeConsoleTab == consoleTabRefs)
-							}),
-						)
-						if s.activeConsoleTab == consoleTabLogs {
-							hdr = append(hdr,
-								layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									gtx.Constraints.Max.Y = gtx.Dp(unit.Dp(18))
-									return components.VDivider(gtx, p.Border)
-								}),
-								layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
-								filterChip(&s.btnFilterAll, "All logs", consoleFilterAll),
-								layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
-								filterChip(&s.btnFilterIO, "Program I/O", consoleFilterIO),
-								layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
-								filterChip(&s.btnFilterDebug, "Debugger", consoleFilterDebug),
-								layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
-								filterChip(&s.btnFilterErrors, "Errors", consoleFilterErrors),
-							)
-						}
-						inputAccent := p.TextMuted
-						if showInput {
-							inputAccent = p.Accent
-						}
-						hdr = append(hdr,
-							layout.Flexed(1, flexSpacer),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return components.CompactButton(gtx, s.th, config.SectionConsole, &s.btnConsoleInputToggle, "Input", inputAccent, showInput)
-							}),
-							layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return components.CompactButton(gtx, s.th, config.SectionConsole, &s.btnClearLogs, "Clear", p.TextMuted, false)
-							}),
-						)
-						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, hdr...)
+						return s.layoutConsoleHeader(gtx, refsLabel, showInput)
 					})
 				},
 			)

@@ -1313,3 +1313,23 @@ func TestTypedQuotesStayBalanced(t *testing.T) {
 		})
 	}
 }
+
+func TestConsoleSharesTheEditorColumn(t *testing.T) {
+	ts := newTestShell(t, nil)
+	assertWholeButtons(t, ts, 1280, 800, "All logs", "Program I/O", "Debugger", "Errors", "Input", "Clear")
+	clear := ts.buttonBounds("Clear")
+	assert.Less(t, clear.Max.X, ts.buttonBounds("HEX").Min.X, "the inspector runs beside the Console")
+	assert.Greater(t, ts.buttonBounds("Console").Min.X, ts.lastBounds("Search").Max.X, "the sidebar runs beside the Console")
+
+	// The smallest window wraps the filters below the tabs.
+	ts.w, ts.h = 860, 540
+	ts.settle()
+	assert.Greater(t, ts.buttonBounds("All logs").Min.Y, ts.buttonBounds("Console").Min.Y)
+	assert.Equal(t, ts.buttonBounds("All logs").Min.Y, ts.buttonBounds("Errors").Min.Y)
+	assert.LessOrEqual(t, ts.buttonBounds("Errors").Max.X, ts.buttonBounds("HEX").Min.X)
+
+	// At 250% not even that fits, so one line scrolls and the log keeps its room.
+	zoomed := memoryShell(t, 1280, 800, 2.5)
+	assert.Equal(t, zoomed.buttonBounds("Console").Min.Y, zoomed.buttonBounds("References (0)").Min.Y)
+	assert.Positive(t, zoomed.shell.consoleHeader.Position.Count, "the header scrolls")
+}

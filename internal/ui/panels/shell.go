@@ -66,6 +66,8 @@ type Shell struct {
 	debugSide       debugSidebar
 	tabBar          *components.TabBar
 	verticalSplit   *components.SplitPane
+	consoleFit      splitFit
+	consoleHeader   layout.List // scrolls the header sideways when nothing else fits
 	explorerSplit   *components.SplitPane
 	editorSplit     *components.SplitPane
 	inspectorSplit  *components.SplitPane
@@ -447,6 +449,7 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 		simdEditLane: -1,
 		watchWidth:   8,
 	}
+	s.consoleFit.ratio = s.verticalSplit.Ratio
 	s.explorerFit.ratio = s.explorerSplit.Ratio
 	s.editorFit.ratio = s.editorSplit.Ratio
 	s.tabEditor = s.newTabEditor()
@@ -755,22 +758,9 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 							return components.VDivider(gtx, p.Border)
 						}),
 						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							return s.verticalSplit.Layout(gtx, s.th,
-								func(gtx layout.Context) layout.Dimensions {
-									dims := s.layoutWorkspace(gtx, snap)
-									snap, _ = s.refreshState()
-									return dims
-								},
-								func(gtx layout.Context) layout.Dimensions {
-									list := &s.consoleList
-									if s.activeConsoleTab == consoleTabRefs {
-										list = &s.refList
-									}
-									return s.panelFrame(gtx, panelConsole, list, func(gtx layout.Context) layout.Dimensions {
-										return s.layoutConsole(gtx, snap)
-									})
-								},
-							)
+							dims := s.layoutWorkspace(gtx, snap)
+							snap, _ = s.refreshState()
+							return dims
 						}),
 					)
 				}),
@@ -1928,6 +1918,7 @@ func copyText(gtx layout.Context, ctrl *app.Controller, label, text string) {
 const (
 	inspectorWidth   unit.Dp = 420 // an address in HEX and DEC on one line
 	explorerMinWidth unit.Dp = 192 // Files, Outline and Search on one line
+	consoleMinHeight unit.Dp = 180 // two header lines, the input row and a few lines of log
 )
 
 // splitFit keeps a divider at its default place as the window changes, until
@@ -1962,8 +1953,15 @@ func (s *Shell) layoutWorkspace(gtx layout.Context, snap app.StateSnapshot) layo
 				return s.layoutEditorPane(gtx, curSnap)
 			})
 		}
+		editorAndConsole := func(gtx layout.Context) layout.Dimensions {
+			if height := float32(gtx.Constraints.Max.Y); height > 0 {
+				console := min(max(float32(gtx.Dp(consoleMinHeight)), 0.22*height), 0.35*height)
+				s.consoleFit.fit(s.verticalSplit, 1-console/height)
+			}
+			return s.verticalSplit.Layout(gtx, s.th, mainPane, s.layoutConsolePane)
+		}
 		if s.inspectorHidden {
-			return mainPane(gtx)
+			return editorAndConsole(gtx)
 		}
 		if width := float32(gtx.Constraints.Max.X); width > 0 {
 			share := float32(0.41)
@@ -1975,7 +1973,7 @@ func (s *Shell) layoutWorkspace(gtx layout.Context, snap app.StateSnapshot) layo
 		}
 		beforeRatio := s.editorSplit.Ratio
 		dims := s.editorSplit.Layout(gtx, s.th,
-			mainPane,
+			editorAndConsole,
 			func(gtx layout.Context) layout.Dimensions {
 				return s.layoutInspectorPane(gtx, curSnap)
 			},

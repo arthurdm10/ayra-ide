@@ -114,10 +114,20 @@ func TestShortInspectorShowsARegisterRow(t *testing.T) {
 	}
 }
 
+// A taller window must not lose the last whole row of either half where the flags
+// and banners stop scrolling with the registers.
+func TestInspectorKeepsRowsAsTheWindowGrows(t *testing.T) {
+	for h := 800; h <= 1100; h += 20 {
+		ts := memoryShell(t, 1280, h, 2, longRegs)
+		assert.Positive(t, ts.wholeRegRows(), "whole register rows at height %d", h)
+		assert.Positive(t, ts.wholeMemRows(), "whole memory rows at height %d", h)
+	}
+}
+
 // At 250% the previous value of a changed register is below the pane, and
 // scrolling the registers brings all of it in.
 func TestShortInspectorScrollsToThePreviousValue(t *testing.T) {
-	ts := memoryShell(t, 1280, 760, 2.5, longRegs, changedReg(0))
+	ts := memoryShell(t, 1280, 640, 2.5, longRegs, changedReg(0))
 	top := func(label string) int {
 		for _, n := range ts.router.AppendSemantics(nil) {
 			if n.Desc.Label == label {
@@ -185,7 +195,7 @@ func (ts *testShell) assertIdle() {
 // takes the room, and gives it back when the registers get the focus. All of it
 // by keyboard. The rows below wrap and are cut there, but scroll.
 func TestShortInspectorSplitFollowsTheFocus(t *testing.T) {
-	ts := memoryShell(t, 1280, 800, 2.5, longRegs, func(snap *debug.Snapshot) {
+	ts := memoryShell(t, 1280, 680, 2.5, longRegs, func(snap *debug.Snapshot) {
 		for i := range 16 {
 			snap.Stack = append(snap.Stack, debug.StackSlot{Offset: 8 * i, Address: 0x7fffffffe000 + uint64(8*i)})
 		}

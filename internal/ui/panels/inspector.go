@@ -584,9 +584,9 @@ type bannerScroll struct {
 const (
 	// bannersRoomLines is what the split needs for the banners to stand above
 	// it: enough in each half for some registers and memory rows.
-	bannersRoomLines = 16
+	bannersRoomLines = 18
 	// flagsRoomLines is the least the split can take with the flags above it.
-	flagsRoomLines = 8
+	flagsRoomLines = 12
 )
 
 // layoutFlagsSection draws the RFLAGS header and strip.
