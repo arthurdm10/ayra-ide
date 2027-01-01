@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+- **Cleaner workbench chrome and grouped debug toolbar:** removed the duplicate **Learn** button from the top bar (it stays in the Explorer tab strip), removed the duplicate assembler and syntax flavor text from the status bar, merged the editor's filename sub-bar controls (`breakpoints`, `Clear Coverage`, `Inlays`, `Save`, active syscall, and disk-conflict notice) onto the tab strip row, and moved the execution status badge from the Console header into the top toolbar so it stays visible when the Console is collapsed. The stopped debug toolbar is now grouped into four divider-separated clusters (`Continue / Stop`, stepping, event navigation, and recording/reverse), showing `Start Rec to step back` until recording or `rr` replay is active.
+
 ### Added
 - **Watched values:** the Watch tab lists registers, flags and memory of your choice and reads them again at every stop, as a signed, unsigned or hex number, a string, or an array. Values that changed since the stop before are marked with `*` and a color. An entry that cannot be read says why without affecting the others, and expressions that assign or call a function are refused. The list is saved for each folder. See [Watched values](docs/debugging.md#watched-values).
 - **Registers say what they point at:** the symbol, the kind of memory and the text stored there, in a card on hover or keyboard focus, and beside the value when the inspector is wide enough. The card of a register in the editor shows it too. See [Debugging](docs/debugging.md#inspecting-and-editing-a-paused-program).

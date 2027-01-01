@@ -182,7 +182,7 @@ A label needs brackets: `[counter]` is the value stored there. A local label suc
 
 ## Recording with Rec
 
-`Rec` in the debug toolbar (`debug.toggleRecord`) records each instruction the program runs from there on, so that `←Step`, `←Next` and `←Cont` can go back. It uses GDB's `record full` and slows the program down a lot. A recording ends after 200,000 instructions. The program does not pause at that limit: at its next stop the recording is gone, and the button reads `Rec RO`.
+`Rec` in the debug toolbar (`debug.toggleRecord`) records each instruction the program runs from there on, revealing `←Step`, `←Next` and `←Cont` so you can step backward. While recording is off, the toolbar shows `Start Rec to step back` in their place (reverse shortcuts stay available). It uses GDB's `record full` and slows the program down a lot. A recording ends after 200,000 instructions. The program does not pause at that limit: at its next stop the recording is gone, and the button reads `Rec RO`.
 
 **GDB cannot record every instruction.** When a run reaches one it cannot record, the recording ends and the program pauses there. If the program is already stopped on a `lahf`, `sahf` or AVX instruction that GDB cannot record, Step or Continue ends the recording and runs on without it. The Console and the **History** tab give the reason, and the button reads `Rec RO`: you can still look at the earlier stops, but not step backward. `←Step` then shows the previous stop, read-only, and `←Next` and `←Cont` only log a message. Continue and the other forward commands go on without recording. Once past the instruction, press `Rec` to start a new recording.
 

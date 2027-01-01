@@ -28,15 +28,6 @@ const (
 
 func (s *Shell) layoutConsole(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
 	p := s.th.Palette
-	badgeFg := p.TextMuted
-	switch snap.StatusKind {
-	case "ok":
-		badgeFg = p.Success
-	case "warn":
-		badgeFg = p.Warning
-	case "err":
-		badgeFg = p.Danger
-	}
 
 	if s.btnConsoleTabLogs.Clicked(gtx) {
 		s.activeConsoleTab = consoleTabLogs
@@ -68,10 +59,6 @@ func (s *Shell) layoutConsole(gtx layout.Context, snap app.StateSnapshot) layout
 									layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
 									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 										return components.CompactButton(gtx, s.th, config.SectionConsole, &s.btnConsoleTabRefs, refsLabel, p.Accent, s.activeConsoleTab == consoleTabRefs)
-									}),
-									layout.Rigid(layout.Spacer{Width: unit.Dp(10)}.Layout),
-									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										return components.Pill(gtx, s.th, config.SectionConsole, snap.StatusText, p.PanelBg, badgeFg)
 									}),
 									layout.Flexed(1, flexSpacer),
 									layout.Rigid(func(gtx layout.Context) layout.Dimensions {

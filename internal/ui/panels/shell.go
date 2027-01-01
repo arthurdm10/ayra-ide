@@ -150,7 +150,6 @@ type Shell struct {
 	btnStop         widget.Clickable
 	btnAsm          widget.Clickable
 	btnSyntax       widget.Clickable
-	btnLearn        widget.Clickable
 	btnSettings     widget.Clickable
 	btnSave         widget.Clickable
 	btnClearCov     widget.Clickable
@@ -1614,7 +1613,6 @@ func (s *Shell) handleClicks(gtx layout.Context) bool {
 		{s.btnMemASCII.Clicked(gtx), app.CmdMemoryASCII},
 		{s.btnConsoleMode.Clicked(gtx), app.CmdConsoleGDBMode},
 		{s.btnClearLogs.Clicked(gtx), app.CmdConsoleClear},
-		{s.btnLearn.Clicked(gtx), app.CmdTutorialOpen},
 		{s.btnSettings.Clicked(gtx), app.CmdSettingsToggle},
 		{s.btnSave.Clicked(gtx), app.CmdFileSave},
 		{s.btnClearCov.Clicked(gtx), app.CmdClearCoverage},

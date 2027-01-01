@@ -192,14 +192,8 @@ func (s *Shell) layoutEditorPane(gtx layout.Context, snap app.StateSnapshot) lay
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			var dims layout.Dimensions
-			dims, snap = s.layoutTabStrip(gtx, snap)
+			dims, snap = s.layoutEditorHeaderRow(gtx, snap)
 			return dims
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.HDivider(gtx, p.Border)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return s.layoutEditorInfoBar(gtx, snap)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.HDivider(gtx, p.Border)
@@ -250,6 +244,14 @@ func (s *Shell) layoutEditorPane(gtx layout.Context, snap app.StateSnapshot) lay
 						}
 						return dims
 					})
+					if len(snap.Tabs) == 0 {
+						hint := s.keyLabel("No file open. New tab", app.CmdTabNew) + s.keyLabel(" or open a file", app.CmdOpenFile)
+						layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							l := s.th.Label(config.SectionWorkspace, font.Normal, hint)
+							l.Color = p.TextMuted
+							return l.Layout(gtx)
+						})
+					}
 					s.layoutEditorScrollbars(gtx, gtx.Dp(left)+s.editor.GutterWidth())
 					return dims
 				},
@@ -258,7 +260,33 @@ func (s *Shell) layoutEditorPane(gtx layout.Context, snap app.StateSnapshot) lay
 	)
 }
 
-func (s *Shell) layoutEditorInfoBar(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
+// layoutEditorHeaderRow draws the tab strip with right-aligned status and
+// action controls merged onto the same row, eliminating the duplicate filename
+// sub-bar.
+func (s *Shell) layoutEditorHeaderRow(gtx layout.Context, snap app.StateSnapshot) (layout.Dimensions, app.StateSnapshot) {
+	p := s.th.Palette
+	dims := layout.Background{}.Layout(gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			return fillMinRect(gtx, p.HeaderBg)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			gtx = fullWidth(gtx)
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					var d layout.Dimensions
+					d, snap = s.layoutTabStrip(gtx, snap)
+					return d
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return s.layoutEditorTabControls(gtx, snap)
+				}),
+			)
+		},
+	)
+	return dims, snap
+}
+
+func (s *Shell) layoutEditorTabControls(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
 	p := s.th.Palette
 
 	var activeTab app.TabSummary
@@ -268,96 +296,75 @@ func (s *Shell) layoutEditorInfoBar(gtx layout.Context, snap app.StateSnapshot) 
 		hasActive = true
 	}
 
-	pathLabel := snap.ActiveRelPath
-	if pathLabel == "" {
-		if hasActive && activeTab.Title != "" {
-			pathLabel = activeTab.Title + " (scratch)"
-		} else {
-			pathLabel = s.keyLabel("No file open. New tab", app.CmdTabNew) + s.keyLabel(" or open a file", app.CmdOpenFile)
-		}
-	}
+	showDisk := hasActive && (activeTab.Deleted || activeTab.Conflict)
+	showSyscall := s.activeSyscallLabel != ""
+	showBP := len(snap.Breakpoints) > 0
+	showCov := snap.CoverageCount > 0
+	showInlays := len(snap.History) > 0
 	showSave := hasActive && !activeTab.Scratch && activeTab.Dirty
-	bpLabel := fmt.Sprintf("%d breakpoints", len(snap.Breakpoints))
-	if len(snap.Breakpoints) == 1 {
-		bpLabel = "1 breakpoint"
+	if !showDisk && !showSyscall && !showBP && !showCov && !showInlays && !showSave {
+		return layout.Dimensions{}
 	}
 
-	return layout.Background{}.Layout(gtx,
-		func(gtx layout.Context) layout.Dimensions {
-			return fillMinRect(gtx, p.HeaderBg)
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			gtx = fullWidth(gtx)
-			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				children := []layout.FlexChild{
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						l := s.th.Label(config.SectionWorkspace, font.SemiBold, pathLabel)
-						l.Color = p.Text
-						l.MaxLines = 1
-						return l.Layout(gtx)
-					}),
-				}
-				if hasActive && (activeTab.Deleted || activeTab.Conflict) {
-					diskLabel := "changed on disk"
-					if activeTab.Deleted {
-						diskLabel = "deleted on disk"
-					}
-					children = append(children,
-						layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							l := s.th.Label(config.SectionWorkspace, font.SemiBold, diskLabel)
-							l.Color = p.Warning
-							return l.Layout(gtx)
-						}),
-					)
-				}
-				if s.activeSyscallLabel != "" {
-					children = append(children,
-						layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return components.Pill(gtx, s.th, config.SectionWorkspace, s.activeSyscallLabel, p.PanelBg, p.Accent)
-						}),
-					)
-				}
-				children = append(children,
-					layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						l := s.th.Label(config.SectionWorkspace, font.Normal, bpLabel)
-						l.Color = p.TextMuted
-						l.MaxLines = 1
-						return l.Layout(gtx)
-					}),
-				)
-				if snap.CoverageCount > 0 {
-					children = append(children,
-						layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return components.CompactButtonWithIcon(gtx, s.th, config.SectionWorkspace, &s.btnClearCov, components.IconCheck, fmt.Sprintf("Clear Coverage (%d)", snap.CoverageCount), p.Accent, false)
-						}),
-					)
-				}
-				if len(snap.History) > 0 {
-					label := "Inlays: off"
-					if snap.ShowInlays {
-						label = "Inlays: on"
-					}
-					children = append(children,
-						layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return components.CompactButton(gtx, s.th, config.SectionWorkspace, &s.btnToggleInlays, label, p.Accent, snap.ShowInlays)
-						}),
-					)
-				}
-				if showSave {
-					children = append(children,
-						layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return components.CompactButton(gtx, s.th, config.SectionWorkspace, &s.btnSave, "Save", p.Success, true)
-						}),
-					)
-				}
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
-			})
-		},
-	)
+	var buf [12]layout.FlexChild
+	children := buf[:0]
+	add := func(child layout.FlexChild) {
+		if len(children) > 0 {
+			children = append(children, layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout))
+		}
+		children = append(children, child)
+	}
+
+	if showDisk {
+		diskLabel := "changed on disk"
+		if activeTab.Deleted {
+			diskLabel = "deleted on disk"
+		}
+		add(layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			l := s.th.Label(config.SectionWorkspace, font.SemiBold, diskLabel)
+			l.Color = p.Warning
+			l.MaxLines = 1
+			return l.Layout(gtx)
+		}))
+	}
+	if showSyscall {
+		add(layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.Pill(gtx, s.th, config.SectionWorkspace, s.activeSyscallLabel, p.PanelBg, p.Accent)
+		}))
+	}
+	if showBP {
+		bpLabel := "1 breakpoint"
+		if len(snap.Breakpoints) != 1 {
+			bpLabel = fmt.Sprintf("%d breakpoints", len(snap.Breakpoints))
+		}
+		add(layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			l := s.th.Label(config.SectionWorkspace, font.Normal, bpLabel)
+			l.Color = p.TextMuted
+			l.MaxLines = 1
+			return l.Layout(gtx)
+		}))
+	}
+	if showCov {
+		add(layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.CompactButtonWithIcon(gtx, s.th, config.SectionWorkspace, &s.btnClearCov, components.IconCheck, fmt.Sprintf("Clear Coverage (%d)", snap.CoverageCount), p.Accent, false)
+		}))
+	}
+	if showInlays {
+		label := "Inlays: off"
+		if snap.ShowInlays {
+			label = "Inlays: on"
+		}
+		add(layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.CompactButton(gtx, s.th, config.SectionWorkspace, &s.btnToggleInlays, label, p.Accent, snap.ShowInlays)
+		}))
+	}
+	if showSave {
+		add(layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.CompactButton(gtx, s.th, config.SectionWorkspace, &s.btnSave, "Save", p.Success, true)
+		}))
+	}
+
+	return layout.Inset{Top: unit.Dp(3), Bottom: unit.Dp(3), Left: unit.Dp(8), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
+	})
 }

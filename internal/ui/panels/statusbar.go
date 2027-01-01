@@ -1,12 +1,9 @@
 package panels
 
 import (
-	"cmp"
 	"fmt"
 	"github.com/arthurdm10/ayra-ide/internal/app"
 	"github.com/arthurdm10/ayra-ide/internal/config"
-	"github.com/arthurdm10/ayra-ide/internal/lang"
-	"strings"
 
 	"gioui.org/font"
 	"gioui.org/layout"
@@ -22,10 +19,9 @@ func (s *Shell) layoutStatusBar(gtx layout.Context, snap app.StateSnapshot) layo
 		binInfo = fmt.Sprintf("ELF64: %d B", snap.BinarySize)
 	}
 
-	flavor := cmp.Or(s.syntaxFlavor, lang.SyntaxATT)
-	left := fmt.Sprintf("%s (%s)  │  %s", strings.ToUpper(string(snap.Assembler)), flavor, binInfo)
+	left := binInfo
 	if !s.disasmFront { // the caret is in the hidden source
-		left = fmt.Sprintf("Ln %d, Col %d  │  ", line+1, col+1) + left
+		left = fmt.Sprintf("Ln %d, Col %d  │  %s", line+1, col+1, binInfo)
 	}
 	right := fmt.Sprintf("Scale %.0f%%  │  %s", s.th.UIScale*100, p.Name)
 

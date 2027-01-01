@@ -60,9 +60,23 @@ func (s *Shell) layoutToolbar(gtx layout.Context, snap app.StateSnapshot) layout
 	)
 }
 
-// layoutTopRow puts the run buttons on the left and the settings buttons at the
-// right end of one line. When both do not fit, they wrap as components.Flow
-// does, in the same order.
+// statusBadgeColor picks the foreground accent for the execution state pill.
+func statusBadgeColor(p config.Palette, kind string) color.NRGBA {
+	switch kind {
+	case "ok":
+		return p.Success
+	case "warn":
+		return p.Warning
+	case "err":
+		return p.Danger
+	default:
+		return p.TextMuted
+	}
+}
+
+// layoutTopRow puts the run buttons and execution state on the left and the
+// settings buttons at the right end of one line. When both do not fit, they
+// wrap as components.Flow does, in the same order.
 func (s *Shell) layoutTopRow(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
 	p := s.th.Palette
 	const gap = unit.Dp(6)
@@ -114,6 +128,15 @@ func (s *Shell) layoutTopRow(gtx layout.Context, snap app.StateSnapshot) layout.
 			}
 			return components.CompactButtonWithIcon(gtx, s.th, config.SectionMenu, &s.btnDebug, components.IconDebug, s.keyLabel("Debug", app.CmdDebugContinue), p.Accent, false)
 		},
+		func(gtx layout.Context) layout.Dimensions {
+			if snap.StatusText == "" {
+				return layout.Dimensions{}
+			}
+			if maxW := gtx.Dp(unit.Dp(360)); gtx.Constraints.Max.X > maxW {
+				gtx.Constraints.Max.X = maxW
+			}
+			return components.Pill(gtx, s.th, config.SectionMenu, snap.StatusText, p.PanelBg, statusBadgeColor(p, snap.StatusKind))
+		},
 	)
 	flavor, intel := flavorLabel(s.syntaxFlavor, snap.DisasmFlavor)
 	syntaxFg := p.Warning
@@ -123,7 +146,6 @@ func (s *Shell) layoutTopRow(gtx layout.Context, snap app.StateSnapshot) layout.
 	right, rightSize := group(
 		button(&s.btnAsm, "ASM: "+strings.ToUpper(string(snap.Assembler)), p.Directive, false),
 		button(&s.btnSyntax, "Syntax: "+flavor, syntaxFg, false),
-		button(&s.btnLearn, "Learn", p.Accent, s.explorer.activeTab == explorerTabLearn),
 		button(&s.btnSettings, "Settings", p.Accent, s.settings.Open()),
 	)
 
@@ -170,6 +192,14 @@ func (s *Shell) layoutDebugControls(gtx layout.Context, state app.DebugState, pr
 			button(&s.btnInterrupt, s.keyLabel("Interrupt", app.CmdDebugInterrupt), p.Warning, false),
 			stop)
 	}
+	clusterDivider := func(gtx layout.Context) layout.Dimensions {
+		h := gtx.Sp(s.th.Section(config.SectionMenu).LineHeight)
+		return layout.Inset{Left: unit.Dp(2), Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.Y = h
+			gtx.Constraints.Max.Y = h
+			return components.VDivider(gtx, p.Border)
+		})
+	}
 	outColor := p.Warning
 	if stepOut.Method == debug.StepOutDisabled {
 		outColor = p.TextMuted
@@ -178,22 +208,40 @@ func (s *Shell) layoutDebugControls(gtx layout.Context, state app.DebugState, pr
 	if rec.Mode == debug.RecordFull || rec.Mode == debug.RecordReplay {
 		revFg = p.Accent
 	}
-	// Stop comes before the less used actions, so it stays on the first lines
-	// when the row wraps.
-	return components.Flow(gtx, 6,
+	recActive := rec.Mode == debug.RecordFull || rec.Mode == debug.RecordReplay || rec.Mode == debug.RecordReadOnly
+	// Stop sits in the first cluster so it stays on the first line when the row wraps.
+	var buf [18]layout.Widget
+	items := buf[:0]
+	items = append(items,
+		button(&s.btnContinue, s.keyLabel("Continue", app.CmdDebugContinue), p.Success, true),
+		stop,
+		clusterDivider,
 		button(&s.btnStep, s.keyLabel("Step", app.CmdStepInto), p.Warning, false),
 		button(&s.btnNext, s.keyLabel("Next", app.CmdStepOver), p.Warning, false),
 		button(&s.btnStepOut, s.keyLabel("Out", app.CmdStepOut), outColor, false),
 		button(&s.btnRunToCursor, s.keyLabel("To Cursor", app.CmdRunToCursor), p.Accent, false),
-		button(&s.btnContinue, s.keyLabel("Continue", app.CmdDebugContinue), p.Success, true),
-		stop,
-		button(&s.btnSyscallCatch, "Catch Syscalls", p.Accent, syscallCatch),
+		clusterDivider,
 		button(&s.btnToSyscall, "To Syscall", p.Accent, false),
 		button(&s.btnToCall, "To Call", p.Accent, false),
+		button(&s.btnSyscallCatch, "Catch Syscalls", p.Accent, syscallCatch),
+		clusterDivider,
 		s.recordButton(rec),
-		button(&s.btnRevStep, "←Step", revFg, false),
-		button(&s.btnRevNext, "←Next", revFg, false),
-		button(&s.btnRevCont, "←Cont", revFg, false))
+	)
+	if recActive {
+		items = append(items,
+			button(&s.btnRevStep, "←Step", revFg, false),
+			button(&s.btnRevNext, "←Next", revFg, false),
+			button(&s.btnRevCont, "←Cont", revFg, false),
+		)
+	} else {
+		items = append(items, func(gtx layout.Context) layout.Dimensions {
+			l := s.th.Label(config.SectionMenu, font.Normal, "Start Rec to step back")
+			l.Color = p.TextMuted
+			l.MaxLines = 1
+			return l.Layout(gtx)
+		})
+	}
+	return components.Flow(gtx, 6, items...)
 }
 
 // flavorLabel names the syntax in effect: the disassembly's, "intel" or "att",

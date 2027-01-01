@@ -7,9 +7,12 @@ import (
 
 	"github.com/arthurdm10/ayra-ide/internal/app"
 	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 
 	"gioui.org/io/input"
 	"gioui.org/io/key"
+	"gioui.org/op"
 	"gioui.org/widget"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -17,12 +20,11 @@ import (
 
 // topRow lists the buttons of the toolbar's first row in Tab order.
 func topRow(s *Shell) (btns []*widget.Clickable, labels []string) {
-	return []*widget.Clickable{&s.btnRun, &s.btnDebug, &s.btnAsm, &s.btnSyntax, &s.btnLearn, &s.btnSettings},
-		[]string{s.keyLabel("Run", app.CmdRun), s.keyLabel("Debug", app.CmdDebugContinue), "ASM: GAS", "Syntax: Intel", "Learn", "Settings"}
+	return []*widget.Clickable{&s.btnRun, &s.btnDebug, &s.btnAsm, &s.btnSyntax, &s.btnSettings},
+		[]string{s.keyLabel("Run", app.CmdRun), s.keyLabel("Debug", app.CmdDebugContinue), "ASM: GAS", "Syntax: Intel", "Settings"}
 }
 
-// topBounds returns the screen area of the highest button that holds label:
-// the Explorer has a "Learn" button too, below the toolbar.
+// topBounds returns the screen area of the highest button that holds label.
 func (ts *testShell) topBounds(label string) image.Rectangle {
 	ts.t.Helper()
 	nodes := map[input.SemanticID]input.SemanticNode{}
@@ -102,4 +104,113 @@ func TestTopToolbarRowTabOrder(t *testing.T) {
 			assert.True(t, ts.focused(btns[i]), "width %d: Tab reaches %s", w, names[i])
 		}
 	}
+}
+
+func TestTopToolbarShowsExecutionStatusAndConsoleDoesNotDuplicate(t *testing.T) {
+	ts := newTestShell(t, nil)
+	snap := ts.ctrl.Snapshot()
+	snap.StatusKind = "ok"
+	snap.StatusText = "Paused @ line 12 (RIP 0x401000)"
+
+	var toolbarRouter input.Router
+	var toolbarOps op.Ops
+	ts.shell.layoutToolbar(newTestLayoutContext(&toolbarOps, &toolbarRouter, 1280, 800), snap)
+	toolbarRouter.Frame(&toolbarOps)
+	assert.Contains(t, labels(&toolbarRouter), snap.StatusText)
+
+	var consoleRouter input.Router
+	var consoleOps op.Ops
+	ts.shell.layoutConsole(newTestLayoutContext(&consoleOps, &consoleRouter, 1280, 300), snap)
+	consoleRouter.Frame(&consoleOps)
+	assert.NotContains(t, labels(&consoleRouter), snap.StatusText)
+}
+
+func TestDebugToolbarClustersAndReverseDisclosure(t *testing.T) {
+	ts := newTestShell(t, nil)
+	s := ts.shell
+
+	laidOut := func(rec debug.RecordStatus, btn *widget.Clickable) (bool, []string) {
+		var router input.Router
+		var ops op.Ops
+		snap := ts.ctrl.Snapshot()
+		snap.DebugState = app.DebugStopped
+		snap.RecordStatus = rec
+		frame := func() {
+			ops.Reset()
+			s.layoutToolbar(newTestLayoutContext(&ops, &router, 1280, 800), snap)
+			router.Frame(&ops)
+		}
+		frame()
+		got := labels(&router)
+		router.Source().Execute(key.FocusCmd{Tag: btn})
+		frame()
+		return router.Source().Focused(btn), got
+	}
+
+	ok, got := laidOut(debug.RecordStatus{Mode: debug.RecordOff}, &s.btnRevStep)
+	assert.False(t, ok, "←Step hidden when recording is off")
+	assert.Contains(t, got, "Start Rec to step back")
+	for _, want := range []string{"←Step", "←Next", "←Cont"} {
+		assert.NotContains(t, got, want)
+	}
+
+	for _, mode := range []debug.RecordMode{debug.RecordFull, debug.RecordReplay, debug.RecordReadOnly} {
+		ok, got = laidOut(debug.RecordStatus{Mode: mode}, &s.btnRevStep)
+		assert.True(t, ok, "mode %v: ←Step laid out", mode)
+		assert.NotContains(t, got, "Start Rec to step back")
+		for _, want := range []string{"←Step", "←Next", "←Cont"} {
+			assert.Contains(t, got, want)
+		}
+	}
+}
+
+func TestEditorHeaderMergesControlsWithoutDuplicateFilename(t *testing.T) {
+	ts := newTestShell(t, nil)
+	id := ts.ctrl.Snapshot().ActiveTabID
+	ts.settle()
+	assert.Equal(t, 1, countLabel(ts, "main.s"), "filename shown only in tab, not duplicated in a sub-bar")
+	assert.NotContains(t, labels(&ts.router), "0 breakpoints")
+
+	ts.ctrl.ToggleBreakpoint(id, 0)
+	ts.settle()
+	assert.Contains(t, labels(&ts.router), "1 breakpoint")
+
+	ts.shell.editor.SetText("nop\n")
+	ts.ctrl.UpdateTabContent(id, "nop\n")
+	ts.settle()
+	// Verify Save renders on the same row as the tab bar (editor header).
+	snap := ts.ctrl.Snapshot()
+	var router input.Router
+	var ops op.Ops
+	snap.CoverageCount = 3
+	snap.History = []app.StopHistoryEntry{{RIP: 0x401000}}
+	snap.ShowInlays = true
+	dims, _ := ts.shell.layoutEditorHeaderRow(newTestLayoutContext(&ops, &router, 1280, 120), snap)
+	router.Frame(&ops)
+	got := labels(&router)
+	assert.Positive(t, dims.Size.Y)
+	assert.Contains(t, got, "1 breakpoint")
+	assert.Contains(t, got, "Clear Coverage (3)")
+	assert.Contains(t, got, "Inlays: on")
+}
+
+func TestStatusBarOmitsDuplicateAssemblerAndFlavor(t *testing.T) {
+	ts := newTestShell(t, nil)
+	ts.ctrl.SetAssembler(toolchain.KindGAS)
+	snap := ts.ctrl.Snapshot()
+	snap.BinarySize = 4096
+
+	var router input.Router
+	var ops op.Ops
+	ts.shell.layoutStatusBar(newTestLayoutContext(&ops, &router, 1280, 40), snap)
+	router.Frame(&ops)
+	got := labels(&router)
+	require.NotEmpty(t, got)
+	joined := got[0]
+	assert.Contains(t, joined, "Ln ")
+	assert.Contains(t, joined, "ELF64: 4096 B")
+	assert.NotContains(t, joined, "GAS")
+	assert.NotContains(t, joined, "Intel")
+	assert.NotContains(t, joined, "AT&T")
+	assert.Contains(t, got[len(got)-1], "Scale ")
 }

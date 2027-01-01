@@ -465,7 +465,11 @@ func TestDebugToolbarFits(t *testing.T) {
 		t.Run(fmt.Sprintf("%dx%d@%v", tt.w, tt.h, tt.scale), func(t *testing.T) {
 			ts := newTestShell(t, func(c *config.Config) { c.Accessibility.UIScale = tt.scale })
 			ts.w, ts.h = tt.w, tt.h
-			startStoppedWithRichSnap(t, ts, debug.Snapshot{Line: 1, RIP: 0x401000})
+			startStoppedWithRichSnap(t, ts, debug.Snapshot{
+				Line:   1,
+				RIP:    0x401000,
+				Record: debug.RecordStatus{Mode: debug.RecordFull},
+			})
 			ts.settle()
 			window := image.Rect(0, 0, tt.w, tt.h)
 			step := ts.lastBounds("Step (F11)")
