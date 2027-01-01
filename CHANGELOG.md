@@ -210,6 +210,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- `--doctor` no longer reports a tool as `BROKEN` when its first start takes more than five seconds, as Clang's can after a boot. A version command now has 30 seconds.
 - Undoing two or more formats or renames in a row no longer leaves text selected, which the next key typed would have replaced.
 - A disabled breakpoint looked unset in the live Disasm tab, where a click then deleted it with its condition and log message. It now has its marker.
 - Breakpoints and text on the current instruction's row in the Disasm tab are easier to see in the dark themes.
