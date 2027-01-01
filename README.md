@@ -20,6 +20,7 @@ You press F5 and step through your program one instruction at a time, with the r
 - Stack frames with labeled return addresses, and a guard that catches whatever overwrites one
 - A trace table with the values from each pass of a loop
 - Record a run with rr and replay it
+- Boot sectors and kernels, booted in QEMU and debugged from 16 to 64-bit code
 - Disassembly, cross-references and control-flow graphs for any x86-64 ELF file
 - Completion, instruction docs on hover, rename and a formatter
 - 59 interactive lessons, each for GAS and NASM
@@ -90,7 +91,7 @@ make build
 
 `make install` puts it in `~/.local` with an icon and a menu entry, and `make uninstall` removes it. `go install` does not work, because the editor component comes from a fork that `go.mod` points to.
 
-A few more tools are optional: `clang` as a third assembler, `rr` for record and replay, and `fontconfig` to list your fonts. File dialogs need an `xdg-desktop-portal` backend, `zenity` or `kdialog`, and moving files to the trash needs `gio`.
+A few more tools are optional: `clang` as a third assembler, `rr` for record and replay, `qemu-system-x86_64` for boot sectors and kernels, and `fontconfig` to list your fonts. File dialogs need an `xdg-desktop-portal` backend, `zenity` or `kdialog`, and moving files to the trash needs `gio`.
 
 ## Without a window
 
@@ -109,6 +110,7 @@ The flags and output formats are in [Command line](docs/headless.md). `--grade` 
 
 - [Installation](docs/install.md)
 - [Debugging](docs/debugging.md)
+- [Boot sectors and kernels](docs/bare-metal.md)
 - [Tutorials](docs/tutorials.md)
 - [Binary analysis](docs/binary-analysis.md)
 - [Command line](docs/headless.md)

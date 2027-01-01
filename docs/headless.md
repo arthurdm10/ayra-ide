@@ -134,7 +134,7 @@ Lists the external tools with their paths and versions, one per line. It takes n
 | --- | --- |
 | `ok` | Found, and its version command works |
 | `warn` | GDB older than 12, the oldest version tested |
-| `opt` | An optional tool that is not installed: `clang` (the Clang assembler), `rr` (Record and Replay), `claude` or `codex` (AI Explain through Claude Code or Codex) |
+| `opt` | An optional tool that is not installed: `clang` (the Clang assembler), `rr` (Record and Replay), `qemu-system-x86_64` (boot sectors and kernels), `claude` or `codex` (AI Explain through Claude Code or Codex) |
 | `MISSING` | A required tool that is not on `PATH`: `as`, `ld`, `objdump`, `gcc`, `gdb` or `nasm` |
 | `BROKEN` | Found, but its version command fails; this counts for optional tools too |
 

@@ -523,3 +523,38 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **What was done:** a fold without a region is dropped, and a commented-out label or macro starts none.
 - **Ceiling:** uncommenting the line does not close the fold again.
 - **Upgrade path:** remember the dropped folds with the rewrite, and close them when their region is back.
+
+## Log messages and traces print nothing while CS has a base
+
+- **Where:** `internal/debug/machine_step.go`.
+- **What was done:** the engine recognizes such a breakpoint by its address, and the Console says once that nothing is printed.
+- **Ceiling:** GDB compares offsets with linear addresses, so its `dprintf` and trace commands do not run in 16-bit code with a CS base. Counts and conditions work, because the engine evaluates them.
+- **Upgrade path:** print the message and read the trace columns in the engine.
+
+## The Binary view decodes 16 and 32-bit code as 64-bit
+
+- **Where:** the static disassembly in `internal/toolchain`, which uses `objdump`.
+- **What was done:** only the live disassembly of a machine follows the CPU mode.
+- **Ceiling:** the listing of a boot sector is wrong from the first instruction whose length differs.
+- **Upgrade path:** ELF files do not record the mode, so let the user choose it for a range.
+
+## The Screen tab shows text mode at stops only
+
+- **Where:** `readMachine` in `internal/debug`, `ScreenLines` in `internal/app/machine.go`.
+- **What was done:** the 4000 bytes at `0xB8000` are read at every stop.
+- **Ceiling:** no graphics modes, no colors, no other text pages, and nothing new while the machine runs.
+- **Upgrade path:** QEMU's `screendump` over QMP gives the picture of any mode.
+
+## A machine that ends at a breakpoint with a false condition is noticed late
+
+- **Where:** `machineOff` in `internal/debug/machine.go`.
+- **What was done:** QEMU does not tell GDB about a power-off or reset that coincides with a stop, so the engine asks over QMP after each stop.
+- **Ceiling:** when the breakpoint is on the instruction that ends the machine and its condition is false, the session seems to run until Pause.
+- **Upgrade path:** listen for the QMP `SHUTDOWN` event the whole time.
+
+## GDB scripts in a machine session bypass the engine
+
+- **Where:** `machineCommand` in `internal/debug/machine_step.go`.
+- **What was done:** resuming commands typed in the GDB console go through the engine, which corrects what GDB gets wrong in 16-bit code.
+- **Ceiling:** a resume inside `source` or `python` does not, and can miss a breakpoint while CS has a base.
+- **Upgrade path:** a GDB Python stop handler, at the cost of needing GDB with Python.

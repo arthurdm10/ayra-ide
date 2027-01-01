@@ -69,7 +69,7 @@ func TestMachineDebug(t *testing.T) {
 	}
 	dbg.send(debug.Event{Kind: debug.EventExited, ExitCode: 33})
 	waitUntil(t, 5*time.Second, "the exit", func() bool { return c.Snapshot().StatusText == "Machine stopped (33)" })
-	assert.Contains(t, strings.Join(c.Snapshot().Logs, "\n"), "the machine reset or powered off (QEMU exit status 33)")
+	assert.Contains(t, strings.Join(c.Snapshot().Logs, "\n"), "the machine stopped (QEMU exit status 33)")
 }
 
 func TestMachineRun(t *testing.T) {

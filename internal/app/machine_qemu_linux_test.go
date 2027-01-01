@@ -3,6 +3,8 @@
 package app
 
 import (
+	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -69,4 +71,36 @@ func TestQEMUProject(t *testing.T) {
 	c.RunBuildAndExec("", "boot.s")
 	answer()
 	t.Log(logs())
+}
+
+// The programs in docs/bare-metal.md do what the page says.
+func TestQEMUDocPrograms(t *testing.T) {
+	doc, err := os.ReadFile("../../docs/bare-metal.md")
+	require.NoError(t, err)
+	programs := regexp.MustCompile("(?s)```asm (gas|nasm) (\\S+)\n(.*?)```").FindAllStringSubmatch(string(doc), -1)
+	require.Len(t, programs, 4)
+	for _, p := range programs {
+		t.Run(p[1]+" "+p[2], func(t *testing.T) {
+			t.Parallel()
+			c := NewController(config.DefaultConfig(), "", "", []toolchain.Backend{toolchain.GASBackend{}, toolchain.NASMBackend{}}, debug.NewGDBEngine(), nil)
+			t.Cleanup(c.Close)
+			openProject(t, c, "boot.s", p[3], workspace.ProjectConfig{Assembler: p[1], EntryFile: "boot.s", Machine: p[2]})
+			logs := func() string { return strings.Join(c.Snapshot().Logs, "\n") }
+			if p[2] == workspace.MachineBootSector {
+				c.RunBuildAndExec("", "boot.s")
+				waitUntil(t, 20*time.Second, "the end", func() bool { return strings.HasPrefix(c.Snapshot().StatusText, "Machine stopped") })
+				assert.Contains(t, c.Snapshot().StatusText, "33")
+				assert.Contains(t, logs(), "Loaded from sector 2")
+				return
+			}
+			c.StartDebug("", "boot.s")
+			waitUntil(t, 20*time.Second, "the first stop", func() bool { return c.Snapshot().DebugState == DebugStopped })
+			assert.Equal(t, "32-bit protected", c.Snapshot().Debug.Machine.Mode(), logs())
+			c.StepDebug("continue")
+			waitUntil(t, 15*time.Second, "the serial output", func() bool { return strings.Contains(logs(), "│ K") })
+			c.InterruptDebug()
+			waitUntil(t, 15*time.Second, "the pause", func() bool { return c.Snapshot().DebugState == DebugStopped })
+			assert.Regexp(t, "^OK", ScreenLines(c.Snapshot().Debug.Machine.Screen)[0])
+		})
+	}
 }

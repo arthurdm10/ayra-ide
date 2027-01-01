@@ -177,7 +177,7 @@ func (c *Controller) RunBuildAndExec(src, tabID string) {
 
 		if machine {
 			c.setStatus(statusOk, fmt.Sprintf("Machine stopped (%d)", rr.ExitCode))
-			c.AppendLog(fmt.Sprintf("[run] the machine reset or powered off after %v (QEMU exit status %d): Debug shows where", rr.Duration.Round(time.Millisecond), rr.ExitCode))
+			c.AppendLog(fmt.Sprintf("[run] the machine stopped after %v (QEMU exit status %d). If you did not expect that, Debug shows where", rr.Duration.Round(time.Millisecond), rr.ExitCode))
 			return
 		}
 

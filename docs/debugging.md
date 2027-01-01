@@ -10,7 +10,7 @@ The Console header also includes channel filter chips (**All logs**, **Program I
 
 The inspector starts closed. It opens with a debug session, a binary, or a lesson step that uses it, and stays open until you close it with the button at the right of the toolbar.
 
-The lower inspector pane pins the four primary tabs (**Stack**, **Memory**, **SIMD**, **Watch**) and places **Trace**, **History**, and **VMMap** under the **More** menu with live activity counts (`Watch (N)`, `More (N)`). Selecting an overflow tab displays its name directly on the **More** button. The **Debug** icon on the left Activity Rail opens a dedicated sidebar listing **Breakpoints** (with quick add, reveal, edit, and remove), **Watchpoints**, and **Syscall Catchpoints** (`Catch Syscalls`; **To Syscall** and **To Call** are in the toolbar while paused), and **Toggle Inspector** in the top bar hides or restores the right inspector pane (starting a debug session or focusing an inspector panel restores it).
+The lower inspector pane pins the four primary tabs (**Stack**, **Memory**, **SIMD**, **Watch**) and places **Trace**, **History**, **VMMap** and, for [boot sectors and kernels](bare-metal.md), **Screen** under the **More** menu with live activity counts (`Watch (N)`, `More (N)`). Selecting an overflow tab displays its name directly on the **More** button. The **Debug** icon on the left Activity Rail opens a dedicated sidebar listing **Breakpoints** (with quick add, reveal, edit, and remove), **Watchpoints**, and **Syscall Catchpoints** (`Catch Syscalls`; **To Syscall** and **To Call** are in the toolbar while paused), and **Toggle Inspector** in the top bar hides or restores the right inspector pane (starting a debug session or focusing an inspector panel restores it).
 
 **RFLAGS** renders as seven stacked rounded tile cards (`CF`–`OF`) with a compact flag-change card beneath them. **REGISTERS** displays 64-bit hex values with midpoint spacing (`0x00000000 00000000`) and dimmed leading zeros (including while idle), keeps `RIP` in view below the others where there is room, and has a segmented **HEX | DEC | BIN** switcher in the header.
 
@@ -206,6 +206,10 @@ If GDB cannot run the program any further after such an instruction, the Console
 A recorded program also pauses at the `syscall` that ends it, because GDB does not run that one while recording. The recording is still complete there: step backward to look at the run, or turn `Rec` off and Continue to let the program finish.
 
 [Record and Replay (rr)](#record-and-replay-rr) has none of these limits, but needs `rr` and records a whole run from the start.
+
+## Boot sectors and kernels
+
+A project whose `.ayra.json` sets `machine` is booted in QEMU and debugged from its first instruction. See [Boot sectors and kernels](bare-metal.md).
 
 ## Record and Replay (rr)
 

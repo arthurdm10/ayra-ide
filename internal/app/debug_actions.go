@@ -671,7 +671,7 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 			}
 			msg := fmt.Sprintf("[debug] exited with code %d", ev.ExitCode)
 			if c.debugMachine {
-				msg = fmt.Sprintf("[debug] the machine reset or powered off (QEMU exit status %d)", ev.ExitCode)
+				msg = fmt.Sprintf("[debug] the machine stopped (QEMU exit status %d)", ev.ExitCode)
 			}
 			if ev.Text != "" {
 				msg += " (" + ev.Text + ")"

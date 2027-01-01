@@ -34,7 +34,7 @@ run_row() {
 	local qemu gdb image install rc=0 result gotqemu gotgdb log
 	IFS='|' read -r qemu gdb image install <<<"$1"
 	log="build/qemu-test/qemu-$qemu-gdb-$gdb.log"
-	"$CONTAINER" run --rm -v "$PWD/build/qemu-test:/w:ro" "$image" sh -c "{ $install; } || exit 1"'
+	"$CONTAINER" run --rm -v "$PWD/build/qemu-test:/w:ro" -v "$PWD/docs:/docs:ro" "$image" sh -c "{ $install; } || exit 1"'
 		qemu-system-x86_64 --version
 		gdb --version | head -1
 		rc=0
