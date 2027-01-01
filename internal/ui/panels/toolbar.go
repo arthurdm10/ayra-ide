@@ -183,7 +183,12 @@ func (s *Shell) layoutTopRow(gtx layout.Context, snap app.StateSnapshot) (dims l
 			room := components.Room{Below: gtx.Constraints.Max.Y - gtx.Dp(40)}
 			return s.asmMenu.Layout(gtx, s.th, config.SectionMenu, assemblerOption(snap.Assembler), room)
 		},
-		vsep,
+		func(gtx layout.Context) layout.Dimensions {
+			if snap.DebugState != app.DebugIdle {
+				return layout.Dimensions{} // drawn with the debug controls
+			}
+			return vsep(gtx)
+		},
 		func(gtx layout.Context) layout.Dimensions {
 			if snap.DebugState != app.DebugIdle {
 				return layout.Dimensions{} // Continue takes its place
@@ -241,6 +246,12 @@ func (s *Shell) layoutTopRow(gtx layout.Context, snap app.StateSnapshot) (dims l
 	place(left, 0, (size.Y-leftSize.Y)/2)
 	if hasDebugControls(snap) {
 		x := leftSize.X + gapPx
+		var sep op.CallOp
+		var sepSize image.Point
+		if snap.DebugState != app.DebugIdle {
+			sep, sepSize = group(vsep)
+			x += sepSize.X + gapPx
+		}
 		for _, icons := range []bool{false, true} {
 			free := gtx.Disabled() // measuring must not take events
 			free.Constraints = layout.Constraints{Max: image.Pt(1<<20, gtx.Constraints.Max.Y)}
@@ -255,6 +266,9 @@ func (s *Shell) layoutTopRow(gtx layout.Context, snap app.StateSnapshot) (dims l
 			inner.Constraints = layout.Constraints{Max: image.Pt(1<<20, gtx.Constraints.Max.Y)}
 			s.layoutDebugControls(inner, snap, icons)
 			place(m.Stop(), x, (size.Y-need.Y)/2)
+			if sepSize.X > 0 {
+				place(sep, leftSize.X+gapPx, (size.Y-sepSize.Y)/2)
+			}
 			placed = true
 			break
 		}

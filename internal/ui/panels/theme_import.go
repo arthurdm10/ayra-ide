@@ -558,8 +558,8 @@ func layoutPreviewContent(gtx layout.Context, th *uitheme.ResolvedTheme) layout.
 				return components.Flow(gtx, unit.Dp(8),
 					previewLabel(th, config.SectionRegisters, "RAX 0x3c", p.RegChanged, font.Bold),
 					previewLabel(th, config.SectionRegisters, "RBX 0x0", p.Text, font.Normal),
-					previewFlag(th, "ZF", p.FlagOnBg, p.FlagOnFg),
-					previewFlag(th, "CF", p.FlagOffBg, p.FlagOffFg))
+					previewFlag(th, "ZF", p.FlagOnBg, p.FlagOnFg, p.Accent),
+					previewFlag(th, "CF", p.PanelBg, p.FlagOffFg, p.FlagOffBg))
 			})
 		}),
 	)
@@ -625,11 +625,9 @@ func previewText(th *uitheme.ResolvedTheme, sec config.FontSection, text string,
 	return layout.Rigid(previewLabel(th, sec, text, col, weight))
 }
 
-func previewFlag(th *uitheme.ResolvedTheme, name string, bg, fg color.NRGBA) layout.Widget {
+func previewFlag(th *uitheme.ResolvedTheme, name string, bg, fg, border color.NRGBA) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
-		return layout.Background{}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return fillMinRect(gtx, bg)
-		}, func(gtx layout.Context) layout.Dimensions {
+		return components.Card(gtx, th, bg, border, func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: unit.Dp(4), Right: unit.Dp(4)}.Layout(gtx, previewLabel(th, config.SectionRegisters, name, fg, font.Bold))
 		})
 	}

@@ -84,7 +84,7 @@ var paletteKeyNames = map[string]string{
 	"reg_changed":    "Changed Register",
 	"flag_on_bg":     "Set Flag Background",
 	"flag_on_fg":     "Set Flag Text",
-	"flag_off_bg":    "Clear Flag Background",
+	"flag_off_bg":    "Clear Flag Outline",
 	"flag_off_fg":    "Clear Flag Text",
 	"active_rip_bg":  "Current Instruction",
 	"breakpoint_dot": "Breakpoint Dot",

@@ -13,7 +13,7 @@ import (
 	"gioui.org/widget"
 )
 
-// activityRail holds click state and cached badge strings for the slim left
+// activityRail holds click state and the cached Debug badge for the slim left
 // vertical navigation rail so rendering allocates zero strings per frame.
 type activityRail struct {
 	btnCode   widget.Clickable
@@ -21,26 +21,11 @@ type activityRail struct {
 	btnBinary widget.Clickable
 	btnLearn  widget.Clickable
 
-	learnCount int
-	learnBadge string
 	debugCount int
 	debugBadge string
 }
 
-func (r *activityRail) syncBadges(snap app.StateSnapshot) {
-	lc := 0
-	if snap.Tutorial != nil {
-		lc = len(snap.Tutorial.Catalog)
-	}
-	if lc != r.learnCount {
-		r.learnCount = lc
-		if lc > 0 {
-			r.learnBadge = strconv.Itoa(lc)
-		} else {
-			r.learnBadge = ""
-		}
-	}
-
+func (r *activityRail) syncBadge(snap app.StateSnapshot) {
 	dc := len(snap.Breakpoints) + len(snap.Watchpoints)
 	if snap.SyscallCatch {
 		dc++
@@ -92,7 +77,7 @@ func (s *Shell) handleActivityRailClicks(gtx layout.Context) {
 func (s *Shell) layoutActivityRail(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
 	p := s.th.Palette
 	r := &s.rail
-	r.syncBadges(snap)
+	r.syncBadge(snap)
 
 	railW := gtx.Dp(unit.Dp(48))
 	gtx.Constraints.Min.X = railW
@@ -125,7 +110,7 @@ func (s *Shell) layoutActivityRail(gtx layout.Context, snap app.StateSnapshot) l
 					}),
 					layout.Rigid(layout.Spacer{Height: unit.Dp(4)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.RailButton(gtx, s.th, &r.btnLearn, components.IconLearn, "Learn", r.learnBadge, learnActive)
+						return components.RailButton(gtx, s.th, &r.btnLearn, components.IconLearn, "Learn", "", learnActive)
 					}),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						return layout.Dimensions{Size: gtx.Constraints.Min}

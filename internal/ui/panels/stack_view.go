@@ -31,7 +31,7 @@ const (
 // stackRow is a row of the Stack tab, with its text ready to draw.
 type stackRow struct {
 	kind   stackRowKind
-	text   string // header, gap or note text; "[rsp+0x18]  " for a slot
+	text   string // header, gap or note text; "rsp+0x18  " and the room that right-aligns hex for a slot
 	hex    string // value as the row shows it
 	label  string // what the slot holds; "current" or "caller" for a header
 	mark   string // the registers that point at the slot
@@ -97,8 +97,10 @@ func buildStackRows(d *debug.Snapshot) []stackRow {
 			rows = append(rows, stackRow{kind: rowGap, text: fmt.Sprintf("… %d bytes not shown", l.Addr-next), frame: frame, slot: -1})
 		}
 		next = l.Addr + 8
+		hex := fmt.Sprintf("0x%X", l.Value)
 		r := stackRow{
-			text: fmt.Sprintf("[rsp+0x%02x]  ", l.Addr-base), hex: fmt.Sprintf("0x%016X", l.Value),
+			// An address of the program has up to 12 digits.
+			text: fmt.Sprintf("%-9s %*s", fmt.Sprintf("rsp+0x%02x", l.Addr-base), max(len("0x7FFFFFFFFFFF")-len(hex), 0), ""), hex: hex,
 			addr: l.Addr, value: l.Value, frame: frame, slot: -1, nth: nth,
 		}
 		nth++
@@ -115,7 +117,7 @@ func buildStackRows(d *debug.Snapshot) []stackRow {
 			r.slot = int(off / 8)
 			// The label of a return address says all that these would.
 			if s := d.Stack[r.slot]; l.Kind != debug.SlotReturn || r.danger {
-				r.chain = s.TelescopeText()
+				r.chain = stackChain(s)
 				if s.Symbol != "" {
 					r.symbol = "  <" + s.Symbol + ">"
 				}
@@ -152,6 +154,17 @@ func buildStackRows(d *debug.Snapshot) []stackRow {
 		}
 	}
 	return rows
+}
+
+// stackChain is where a slot points, with the kind of memory last: a narrow pane
+// cuts the end, and the text pointed at says more.
+func stackChain(s debug.StackSlot) string {
+	chain := s.TelescopeText()
+	class := " [" + s.Class + "]"
+	if to, ok := strings.CutPrefix(chain, class+" →"); ok {
+		return " →" + to + class
+	}
+	return chain
 }
 
 // slotText is the label of a slot of f, and whether it reports damage.

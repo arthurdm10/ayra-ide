@@ -12,6 +12,7 @@ import (
 	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
+	"gioui.org/layout"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -606,4 +607,27 @@ func TestFlagReasonsBannerHidesMinorFlagsByDefaultAndToggles(t *testing.T) {
 	gotMinor := labels(&tsMinor.router)
 	assert.Contains(t, gotMinor, "+ PF")
 	assert.NotContains(t, gotMinor, "PF=1  even parity")
+}
+
+// RIP stays on screen while the other registers scroll, and keeps one line.
+func TestRIPStaysBelowTheRegisters(t *testing.T) {
+	ts := memoryShell(t, 1520, 1020, 1.3, longRegs, func(d *debug.Snapshot) {
+		rip := &d.Registers[len(d.Registers)-1]
+		require.Equal(t, "RIP", rip.Name)
+		rip.PrevValue, rip.Changed = rip.Value-1, true
+	})
+	s := ts.shell
+	require.Positive(t, s.regList.Position.Count)
+	require.Less(t, s.regList.Position.Count, len(s.ctrl.Snapshot().Debug.Registers)-1, "the list scrolls")
+	rip := func() image.Rectangle {
+		i := len(s.ctrl.Snapshot().Debug.Registers) - 1
+		return ts.lastBounds(fmt.Sprintf("0x%016X", s.ctrl.Snapshot().Debug.Registers[i].Value))
+	}
+	at := rip()
+	assert.GreaterOrEqual(t, at.Dy(), ts.lineHeight())
+	assert.LessOrEqual(t, at.Max.Y, ts.lastBounds("Memory").Min.Y)
+
+	s.regList.Position = layout.Position{First: 6, BeforeEnd: true}
+	ts.settle()
+	assert.Equal(t, at, rip(), "scrolling the others leaves it in place")
 }

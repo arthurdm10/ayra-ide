@@ -587,6 +587,9 @@ const (
 	bannersRoomLines = 18
 	// flagsRoomLines is the least the split can take with the flags above it.
 	flagsRoomLines = 12
+	// pinnedRoomRows is the least height of the registers, in their tallest
+	// rows, that keeps RIP below them.
+	pinnedRoomRows = 5
 )
 
 // layoutFlagsSection draws the RFLAGS header and strip.
@@ -826,7 +829,8 @@ func (s *Shell) layoutFlagsStrip(gtx layout.Context, flags []debug.FlagEntry, ca
 		}
 		name := semLabel[:len(semLabel)-len("=0")]
 		return func(gtx layout.Context) layout.Dimensions {
-			bg, fg, border := p.FlagOffBg, p.FlagOffFg, p.Border
+			// Only an outline, so that the flags that are set stand out.
+			bg, fg, border := p.PanelBg, p.FlagOffFg, p.FlagOffBg
 			if f.Set {
 				bg, fg = p.FlagOnBg, p.FlagOnFg
 				border = p.Accent
@@ -1579,7 +1583,16 @@ func (s *Shell) layoutRegisterRows(gtx layout.Context, tbl registerTable) layout
 	p := s.th.Palette
 	regs, cols, regNameMinW, zebra, canEdit := tbl.regs, tbl.cols, tbl.nameW, tbl.zebra, tbl.canEdit
 	padLeft, padRight := tbl.sides()
-	return material.List(s.th.Material, &s.regList).Layout(gtx, len(regs), func(gtx layout.Context, i int) layout.Dimensions {
+	list := material.List(s.th.Material, &s.regList)
+	// RIP stays below the list while that scrolls, where there is room for both.
+	last := len(regs) - 1
+	pinned := false
+	if !tbl.short && regs[last].Name == "RIP" {
+		probe := gtx.Disabled()
+		probe.Constraints = layout.Constraints{Max: image.Pt(gtx.Constraints.Max.X, 1<<20)}
+		pinned = gtx.Constraints.Max.Y >= pinnedRoomRows*s.tallestRowHeight(probe, tbl, false)
+	}
+	rowAt := func(gtx layout.Context, i int) layout.Dimensions {
 		r := regs[i]
 		valColor := p.Text
 		valWeight := font.Normal
@@ -1660,7 +1673,7 @@ func (s *Shell) layoutRegisterRows(gtx layout.Context, tbl registerTable) layout
 						}),
 					)
 					value := row
-					if r.Changed {
+					if r.Changed && (!pinned || i != last) { // RIP changes at every step
 						row = layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 							layout.Rigid(func(layout.Context) layout.Dimensions { return value }),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -1684,5 +1697,20 @@ func (s *Shell) layoutRegisterRows(gtx layout.Context, tbl registerTable) layout
 				})
 			},
 		)
-	})
+	}
+	if !pinned {
+		return list.Layout(gtx, len(regs), rowAt)
+	}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.Y = 0 // RIP follows the last row when all fit
+			return list.Layout(gtx, last, rowAt)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return components.HDivider(gtx, p.Border) }),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Max.X = max(gtx.Constraints.Max.X-gtx.Dp(list.Width()), 0)
+			gtx.Constraints.Min.X = min(gtx.Constraints.Min.X, gtx.Constraints.Max.X)
+			return rowAt(gtx, last)
+		}),
+	)
 }

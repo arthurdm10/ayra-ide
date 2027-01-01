@@ -96,7 +96,7 @@ func TestCVDSafeThemeDistinguishable(t *testing.T) {
 		{"Warning/Danger", p.Warning, p.Danger},
 		{"Success/Warning", p.Success, p.Warning},
 		{"BreakpointDot/ActiveRIPBg", p.BreakpointDot, over(p.ActiveRIPBg, p.EditorBg)},
-		{"FlagOnBg/FlagOffBg", over(p.FlagOnBg, p.PanelBg), over(p.FlagOffBg, p.PanelBg)},
+		{"FlagOnBg/PanelBg", over(p.FlagOnBg, p.PanelBg), p.PanelBg},
 		{"RegChanged/Text", p.RegChanged, p.Text},
 	}
 

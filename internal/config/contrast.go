@@ -56,7 +56,7 @@ var contrastRules = []contrastRule{
 	{"line_num", true, [][]string{{"editor_bg"}}},
 	{"reg_changed", true, onChrome},
 	{"flag_on_fg", true, [][]string{{"panel_bg", "flag_on_bg"}}},
-	{"flag_off_fg", true, [][]string{{"panel_bg", "flag_off_bg"}}},
+	{"flag_off_fg", true, [][]string{{"panel_bg"}}},
 	{"breakpoint_dot", false, slices.Concat(onSource, onStopped)},
 	{"focus_ring", false, slices.Concat(onChrome, [][]string{{"editor_bg"}})},
 	{"mnemonic", true, onEverything},
