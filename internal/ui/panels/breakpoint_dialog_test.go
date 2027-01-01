@@ -166,6 +166,7 @@ func TestBreakpointDialogShowsTheWarningAndTheError(t *testing.T) {
 func TestBreakpointGutterDisabledHover(t *testing.T) {
 	ts := newTestShell(t, nil)
 	id := ts.ctrl.Snapshot().ActiveTabID
+	ts.ctrl.UpdateTabContent(id, strings.Repeat("nop\n", 5))
 	require.NoError(t, ts.ctrl.SetBreakpointOptions(id, 2, app.BreakpointOptions{Disabled: true, Condition: "$rcx == 2"}))
 	ts.frame()
 	hi := ts.shell.bpGutter.HandleHover(2)

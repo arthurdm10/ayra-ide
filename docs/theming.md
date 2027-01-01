@@ -160,7 +160,7 @@ All keys returned by `config.PaletteKeys()` are listed below. Tokens marked *(su
 | `flag_off_bg` | Clear Flag Outline | Outline of cleared (`0`) `RFLAGS` pills, which have no fill. |
 | `flag_off_fg` | Clear Flag Text | Foreground text of cleared (`0`) `RFLAGS` pills. |
 | `active_rip_bg` | Current Instruction | Highlight behind the currently executing `RIP` line *(supports alpha)*. |
-| `breakpoint_dot` | Breakpoint Dot | Breakpoint marker rendered in the editor gutter. |
+| `breakpoint_dot` | Breakpoint Dot | Breakpoint marker rendered in the editor gutter. Disabled breakpoints use `text_muted`. |
 | `focus_ring` | Focus Ring | Keyboard focus indicator drawn at `accessibility.focus_ring_width_dp`. |
 
 ### Syntax (`x86-64`)

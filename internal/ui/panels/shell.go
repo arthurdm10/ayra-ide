@@ -711,6 +711,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 
 	// A zoom or Settings change above may have installed a new scale.
 	gtx.Metric = uitheme.ScaleMetric(baseMetric, s.th.UIScale)
+	s.bpGutter.syncStops(snap)
 	modalOpen := s.modalOpen(snap)
 	disableBg := wasModalOpen || modalOpen
 	// Views and tabs also change while the window is laid out.

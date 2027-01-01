@@ -33,6 +33,10 @@ const (
 	// BreakpointElsewhere is a row of a listing whose source line has a breakpoint
 	// at another of its instructions: toggling this row removes that one.
 	BreakpointElsewhere
+	// BreakpointBelow is on a line without code, so the program stops at the next
+	// line that has some, and BreakpointNever has no such line.
+	BreakpointBelow
+	BreakpointNever
 )
 
 // Mark returns how a breakpoint with options o is drawn; never NoBreakpoint.

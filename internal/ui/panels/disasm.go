@@ -76,7 +76,7 @@ func (s *Shell) breakpointCell(gtx layout.Context, btn *widget.Clickable, mark a
 			}
 		}
 		semantic.LabelOp(name).Add(gtx.Ops)
-		paintBreakpoint(gtx, layout.FPt(dims.Size).Div(2), mark, false, s.th.Palette.BreakpointDot)
+		paintBreakpoint(gtx, layout.FPt(dims.Size).Div(2), mark, false, s.th.Palette)
 		return dims
 	})
 }

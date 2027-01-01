@@ -7,6 +7,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Changed
+- Disabled breakpoints are grey instead of the color of active ones, in the gutter, the Debug sidebar, the Disasm tab and beside folded lines.
+- The gutter marks a breakpoint on a line without code, which stops at the next instruction (`◒`), or never when there is none below (`⊘`). Resting the pointer on it says so.
+- The Debug sidebar shows the code of each breakpoint's line, and why one does not stop there.
 - **RIP** stays below the register list while the others scroll, on one line. Where the inspector is too short for that, it is the last row of the list as before.
 - Stack rows are shorter, so more of the text a slot points at shows: values have no leading zeros, and the kind of memory comes last.
 - Flags that are 0 are an outline, so those that are 1 stand out. Themes set its color with `flag_off_bg`.
