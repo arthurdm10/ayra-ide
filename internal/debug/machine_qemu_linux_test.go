@@ -252,3 +252,175 @@ func TestQEMUDiesDuringTheSession(t *testing.T) {
 	waitClosed(t, ch, qemuTimeout)
 	qemuGone(t, s)
 }
+
+// modesProgram goes from real mode to 64-bit code.
+const modesProgram = `.code16
+start:
+	cli
+	xor %ax, %ax
+	mov %ax, %ds
+	mov %ax, %ss
+	mov $0x7000, %sp
+	lgdt gdtr
+	mov %cr0, %eax
+	or $1, %al
+	mov %eax, %cr0
+	ljmp $0x08, $pm # switch32
+.code32
+pm:
+	mov $0x10, %ax # pm
+	mov %ax, %ds
+	mov %ax, %es
+	mov %ax, %ss
+	mov $0x7000, %esp
+	mov $0x1000, %edi
+	xor %eax, %eax
+	mov $0xc00, %ecx
+	rep stosl # fill
+	movl $0x2003, 0x1000
+	movl $0x3003, 0x2000
+	movl $0x83, 0x3000
+	push $0x12345678
+	mov %cr4, %eax # pushed32
+	or $0x20, %eax
+	mov %eax, %cr4
+	mov $0x1000, %eax
+	mov %eax, %cr3
+	mov $0xc0000080, %ecx
+	rdmsr
+	or $0x100, %eax
+	wrmsr
+	mov %cr0, %eax
+	or $0x80000000, %eax
+	mov %eax, %cr0
+	ljmp $0x18, $lm # switch64
+.code64
+lm:
+	mov $0x6000, %rsp # lm
+	push $0x55
+	call func # call64
+	pushf # pushf64
+	pop %rax # popflags
+	hlt
+func:
+	ret # infunc
+.align 8
+gdt:
+	.quad 0
+	.quad 0x00cf9a000000ffff
+	.quad 0x00cf92000000ffff
+	.quad 0x00af9a000000ffff
+gdtr:
+	.word . - gdt - 1
+	.long gdt
+` + bootEnd
+
+func markedLine(t *testing.T, src, marker string) int {
+	t.Helper()
+	for i, l := range strings.Split(src, "\n") {
+		if strings.HasSuffix(l, "# "+marker) {
+			return i + 1
+		}
+	}
+	require.FailNow(t, "no line marked "+marker)
+	return 0
+}
+
+// qemuSession boots a GAS boot sector, whose source is src, for a test that runs
+// to marked lines of it.
+type qemuSession struct {
+	t    *testing.T
+	eng  *GDBEngine
+	ch   <-chan Event
+	src  string
+	file string
+}
+
+func newQEMUSession(t *testing.T, src string) (*qemuSession, Snapshot) {
+	t.Helper()
+	eng, spec := qemuFixture(t, toolchain.GASBackend{}, toolchain.MachineBootSector, src)
+	ch, snap := qemuStart(t, eng, spec)
+	return &qemuSession{t, eng, ch, src, filepath.Join(filepath.Dir(spec.BinaryPath), "main.s")}, snap
+}
+
+func (q *qemuSession) line(marker string) int {
+	q.t.Helper()
+	return markedLine(q.t, q.src, marker)
+}
+
+func (q *qemuSession) do(cmd func() error) Snapshot {
+	q.t.Helper()
+	return qemuDo(q.t, q.ch, cmd)
+}
+
+func (q *qemuSession) runTo(marker string) Snapshot {
+	q.t.Helper()
+	return q.do(func() error { return q.eng.RunToLocation(Breakpoint{File: q.file, Line: q.line(marker)}) })
+}
+
+func TestQEMUMachineState(t *testing.T) {
+	q, snap := newQEMUSession(t, modesProgram)
+	require.NotNil(t, snap.Machine)
+	assert.Equal(t, 16, snap.Machine.Bits)
+	assert.Equal(t, 2, snap.WordSize)
+	require.Len(t, snap.Machine.Screen, 2000)
+	var text strings.Builder
+	for _, c := range snap.Machine.Screen {
+		text.WriteByte(byte(c))
+	}
+	assert.Contains(t, text.String(), "SeaBIOS")
+	assert.Empty(t, snap.VMMap, "the process ID QEMU reports is not one of this computer")
+	assert.Nil(t, snap.SyscallCall)
+	assert.Empty(t, snap.Frames)
+	assert.NotEmpty(t, snap.FramesReason)
+	assert.Equal(t, StepOutDisabled, snap.StepOut.Method)
+	assert.Contains(t, snap.StepOut.Reason, "16-bit")
+
+	snap = q.runTo("switch32")
+	assert.Equal(t, "16-bit protected", snap.Machine.Mode())
+	snap = q.runTo("pm")
+	assert.Equal(t, "32-bit protected", snap.Machine.Mode())
+	assert.Equal(t, uint64(0x1f), uint64(snap.Machine.GDT.Limit))
+	snap = q.runTo("pushed32")
+	assert.Equal(t, 4, snap.WordSize)
+	require.Len(t, snap.Stack, StackPreviewSlots)
+	assert.Equal(t, uint64(0x12345678), snap.Stack[0].Value)
+	assert.Equal(t, snap.Stack[0].Address+4, snap.Stack[1].Address)
+	snap = q.runTo("call64")
+	assert.Equal(t, "64-bit long", snap.Machine.Mode())
+	assert.Equal(t, 8, snap.WordSize)
+	assert.Equal(t, uint64(0x55), snap.Stack[0].Value)
+	assert.Equal(t, "LME LMA", snap.Machine.Control[4].Summary())
+}
+
+// basesProgram runs with CS and SS bases that are not 0.
+const basesProgram = `.code16
+start:
+	mov $0x0900, %ax
+	mov %ax, %ss
+	mov $0x100, %sp
+	ljmp $0x07c0, $high - start
+high:
+	mov $0x1234, %ax # high
+	push %ax
+	nop # pushed
+	hlt
+` + bootEnd
+
+func TestQEMUSegmentBases(t *testing.T) {
+	q, _ := newQEMUSession(t, basesProgram)
+	for range 4 {
+		q.do(q.eng.StepInstruction)
+	}
+	q.do(q.eng.StepInstruction)
+	snap := q.do(q.eng.StepInstruction)
+	require.NotNil(t, snap.Machine)
+	assert.Equal(t, uint64(0x7c00), snap.Machine.Segments[0].Base)
+	raw, ok := regValue(snap, "RIP")
+	require.True(t, ok)
+	assert.Less(t, raw.Value, uint64(0x200), "the register row keeps the offset")
+	assert.Equal(t, 0x7c00+raw.Value, snap.RIP)
+	assert.Equal(t, uint64(0x90fe), snap.RSP)
+	assert.Equal(t, uint64(0x1234), snap.Stack[0].Value)
+	assert.Equal(t, uint64(0x90fe), snap.Stack[0].Address)
+}

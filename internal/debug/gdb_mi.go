@@ -2,6 +2,7 @@ package debug
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/binary"
 	"encoding/hex"
@@ -1951,10 +1952,10 @@ func (s *gdbSession) handleRecord(rec miRecord) bool {
 			s.recordMu.Unlock()
 		}
 	}
-	if rec.Kind == '~' || rec.Kind == '&' {
+	if rec.Kind == '~' || rec.Kind == '&' || rec.Kind == '@' && s.machineDir != "" {
 		s.recordMu.Lock()
 		capturing := s.capturing
-		if capturing && rec.Kind == '~' { // errors reach the caller through the command
+		if capturing && rec.Kind != '&' { // errors reach the caller through the command
 			s.captured.WriteString(rec.Text)
 		}
 		s.recordMu.Unlock()
@@ -2292,8 +2293,12 @@ func (e *GDBEngine) Stop() {
 }
 
 // ensureInferiorPID returns the debuggee's PID, asking GDB for it the first time
-// the stop events have not already supplied it, or 0 when it is unknown.
+// the stop events have not already supplied it, or 0 when it is unknown or the
+// session has no process.
 func (s *gdbSession) ensureInferiorPID(ctx context.Context) int {
+	if s.machineDir != "" {
+		return 0 // QEMU says 1, which is init on this computer
+	}
 	if pid := int(s.inferiorPID.Load()); pid > 0 {
 		return pid
 	}
@@ -2378,6 +2383,7 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 	}
 	raw := parseRegisterValues(regRec.Line, s.regNames)
 	eflags := raw["eflags"]
+	machine, machineErr := s.readMachine(ctx, raw)
 
 	baseRegs, baseFlag, baseSIMD, baseHasPrev := s.prevRegs, s.prevFlag, s.prevSIMD, s.hasPrev
 	updatePrev := true
@@ -2412,6 +2418,11 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 	snap.RIP = raw["rip"]
 	snap.RSP = raw["rsp"]
 	snap.RBP = raw["rbp"]
+	if machine != nil {
+		machine.Control = decodeMachineControl(raw, baseRegs, baseHasPrev)
+		snap.Machine, snap.WordSize = machine, machine.Bits/8
+		snap.RIP, snap.RSP = machine.codeAddr(snap.RIP), machine.stackAddr(snap.RSP)
+	}
 	snap.Syscall = parseSyscallEvent(stoppedLine, raw)
 
 	if _, ok := s.syms.loadBias(); s.syms != nil && !ok {
@@ -2484,20 +2495,29 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 	// Read top 16 stack qwords (128 bytes) at $rsp; a failure leaves Stack empty.
 	// Pointer-looking values are classified and dereferenced through a per-stop
 	// memo so slots and registers sharing a target cost one read.
+	word := cmp.Or(snap.WordSize, 8)
 	var stackBytes []byte
 	if snap.RSP != 0 {
-		stackBytes, _ = s.readMemory(ctx, "$rsp", stackPreviewSize)
+		at := "$rsp"
+		if machine != nil {
+			at = fmt.Sprintf("0x%x", snap.RSP)
+		}
+		stackBytes, _ = s.readMemory(ctx, at, StackPreviewSlots*word)
 	}
 	readMemo := stopMemory(snap.RSP, stackBytes, func(addr uint64, n int) ([]byte, error) {
 		return s.readMemory(ctx, fmt.Sprintf("0x%x", addr), n)
 	})
 	snap.Disasm = s.disassembleAround(ctx, snap.RIP)
 	// Before the shorter reads of the pointers, which it then answers too.
-	snap.SyscallCall = syscallCall(snap.Syscall, snap.insnBytes(), snap.RIP, raw, maps, readMemo)
+	if s.machineDir == "" { // the kernel that would answer is not Linux
+		snap.SyscallCall = syscallCall(snap.Syscall, snap.insnBytes(), snap.RIP, raw, maps, readMemo)
+	}
 	if stackBytes != nil {
-		snap.Stack = make([]StackSlot, 0, len(stackBytes)/8)
-		for off := 0; off+8 <= len(stackBytes); off += 8 {
-			val := binary.LittleEndian.Uint64(stackBytes[off : off+8])
+		snap.Stack = make([]StackSlot, 0, len(stackBytes)/word)
+		for off := 0; off+word <= len(stackBytes); off += word {
+			var wide [8]byte
+			copy(wide[:], stackBytes[off:off+word])
+			val := binary.LittleEndian.Uint64(wide[:])
 			slot := StackSlot{
 				Offset:  off,
 				Address: snap.RSP + uint64(off),
@@ -2554,7 +2574,7 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 	snap.Record = s.currentRecordStatus()
 	if isFatalSignal(snap.Signal) && s.replay {
 		snap.Crash = replayCrash(&snap, raw) // never $_siginfo here
-	} else if isFatalSignal(snap.Signal) {
+	} else if isFatalSignal(snap.Signal) && s.machineDir == "" {
 		var siCode int
 		if cRec, cErr := s.conn.command(ctx, `-data-evaluate-expression "(int)$_siginfo.si_code"`); cErr == nil {
 			siCode, _ = strconv.Atoi(strings.TrimSpace(extractField(cRec.Line, "value")))
@@ -2577,9 +2597,13 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 		}
 		return binary.LittleEndian.Uint64(rawBytes[:8]), true
 	}
-	if preserveDelta {
-		// A republish of the same stop: report validity but no findings, so
-		// nothing is reported twice.
+	no64 := machine != nil && machine.Bits != 64
+	if no64 {
+		s.shadow.invalidate(machine.only64("calls are checked"))
+	}
+	if preserveDelta || no64 {
+		// Report validity but no findings: a republish of the same stop would
+		// report them twice, and the checks know only 64-bit code.
 		snap.ABI = s.shadow.report(nil)
 	} else {
 		snap.ABI = s.shadow.onStop(snap.RIP, snap.RSP, calleeSavedValues(raw), readQword, isOutermostFrame(frames))
@@ -2588,7 +2612,17 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 		}
 	}
 	snap.StepOut = decideStepOut(frames, &s.shadow, readQword)
-	s.unwind(ctx, &snap, preserveDelta)
+	if no64 {
+		snap.StepOut = StepOutState{Reason: machine.only64("Step Out works")}
+	}
+	if s.machineDir == "" {
+		s.unwind(ctx, &snap, preserveDelta)
+	} else {
+		snap.FramesReason = "call frames are not shown on an emulated machine"
+		if machineErr != nil {
+			snap.FramesReason = "shown as 64-bit code: " + machineErr.Error()
+		}
+	}
 
 	s.lastDisasm = snap.Disasm
 	if snap.File == "" && snap.Line == 0 {

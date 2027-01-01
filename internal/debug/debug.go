@@ -180,8 +180,8 @@ type TelescopeHop struct {
 	Cut     bool // the text at Address goes on after ASCII
 }
 
-// StackSlot captures one 8-byte little-endian qword on the stack at a byte
-// offset relative to RSP.
+// StackSlot captures one little-endian word of Snapshot.WordSize bytes on the
+// stack at a byte offset relative to RSP.
 type StackSlot struct {
 	Offset  int
 	Address uint64
@@ -306,6 +306,13 @@ type Snapshot struct {
 	Flags     []FlagEntry
 	SIMD      []SIMDRegister
 	FPControl []ControlRegister // MXCSR, FCW, FSW; empty when GDB reported none of them
+	// Machine is what an emulated CPU adds to the registers; nil in every other
+	// session, and when it could not be read, which FramesReason then says. With
+	// it, RIP and RSP are addresses, the segment base included, while Registers
+	// holds the offsets that are in the registers.
+	Machine *MachineState
+	// WordSize is the size of a Stack slot in bytes, 0 meaning 8.
+	WordSize int
 	// Stack runs from rsp up: StackPreviewSlots slots, or as many as it takes to
 	// cover Frames, up to 64. Only the first StackPreviewSlots have a Chain.
 	Stack []StackSlot

@@ -26,10 +26,10 @@ func (f ControlField) Label() string {
 	return ""
 }
 
-// ControlRegister is MXCSR or an x87 control/status word with its fields
-// decoded, lowest bit first.
+// ControlRegister is MXCSR, an x87 control/status word or a control register of a
+// machine with its fields decoded, lowest bit first.
 type ControlRegister struct {
-	Name    string // "MXCSR", "FCW", "FSW"
+	Name    string // "MXCSR", "FCW", "FSW", or "CR0" to "CR4" and "EFER"
 	Value   uint64
 	Changed bool
 	Fields  []ControlField
@@ -55,13 +55,38 @@ type controlBits struct {
 	values     []string
 }
 
+// controlLayout names a register and its fields.
+type controlLayout struct {
+	name   string
+	fields []controlBits
+}
+
+// decode splits v into the fields of l. prev is its value at the previous stop,
+// if hasPrev.
+func (l controlLayout) decode(v, prev uint64, hasPrev bool) ControlRegister {
+	fields := make([]ControlField, len(l.fields))
+	for j, b := range l.fields {
+		mask := uint64(1)<<b.width - 1
+		fv := v >> b.bit & mask
+		text := strconv.FormatUint(fv, 10)
+		if b.values != nil {
+			text = b.values[fv]
+		}
+		fields[j] = ControlField{
+			Name:    b.name,
+			Value:   fv,
+			Text:    text,
+			Flag:    b.width == 1,
+			Changed: hasPrev && fv != prev>>b.bit&mask,
+		}
+	}
+	return ControlRegister{Name: l.name, Value: v, Changed: hasPrev && v != prev, Fields: fields}
+}
+
 var (
 	roundingModes    = []string{"nearest", "down", "up", "zero"}
 	precisionModes   = []string{"24-bit", "reserved", "53-bit", "64-bit"}
-	controlRegisters = [3]struct {
-		name   string
-		fields []controlBits
-	}{
+	controlRegisters = [3]controlLayout{
 		{"MXCSR", []controlBits{
 			{"IE", 0, 1, nil}, {"DE", 1, 1, nil}, {"ZE", 2, 1, nil}, {"OE", 3, 1, nil}, {"UE", 4, 1, nil}, {"PE", 5, 1, nil},
 			{"DAZ", 6, 1, nil},
@@ -90,24 +115,7 @@ func DecodeFPControl(mxcsr, fctrl, fstat uint64, prev [3]uint64, hasPrev bool) [
 	values := [3]uint64{mxcsr, fctrl, fstat}
 	regs := make([]ControlRegister, len(controlRegisters))
 	for i, def := range controlRegisters {
-		v := values[i]
-		fields := make([]ControlField, len(def.fields))
-		for j, b := range def.fields {
-			mask := uint64(1)<<b.width - 1
-			fv := v >> b.bit & mask
-			text := strconv.FormatUint(fv, 10)
-			if b.values != nil {
-				text = b.values[fv]
-			}
-			fields[j] = ControlField{
-				Name:    b.name,
-				Value:   fv,
-				Text:    text,
-				Flag:    b.width == 1,
-				Changed: hasPrev && fv != prev[i]>>b.bit&mask,
-			}
-		}
-		regs[i] = ControlRegister{Name: def.name, Value: v, Changed: hasPrev && v != prev[i], Fields: fields}
+		regs[i] = def.decode(values[i], prev[i], hasPrev)
 	}
 	return regs
 }
