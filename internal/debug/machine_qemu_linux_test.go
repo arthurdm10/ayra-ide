@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/arthurdm10/ayra-ide/internal/pty"
 	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 )
 
@@ -423,4 +424,71 @@ func TestQEMUSegmentBases(t *testing.T) {
 	assert.Equal(t, uint64(0x90fe), snap.RSP)
 	assert.Equal(t, uint64(0x1234), snap.Stack[0].Value)
 	assert.Equal(t, uint64(0x90fe), snap.Stack[0].Address)
+}
+
+// Every stop from real mode to 64-bit code has the right line and instruction.
+func TestQEMUStepThroughTheModes(t *testing.T) {
+	q, snap := newQEMUSession(t, modesProgram)
+	lines := strings.Split(modesProgram, "\n")
+	for snap.Line != q.line("call64") {
+		require.Equal(t, q.file, snap.File)
+		require.Positive(t, snap.Line)
+		src := strings.Fields(strings.TrimPrefix(lines[snap.Line-1], "\trep "))
+		if snap.Line == 2 {
+			src = []string{"cli"} // the label's line has the first instruction's address
+		}
+		require.NotEmpty(t, snap.CurrentInsn)
+		got := mnemonicOf(snap.CurrentInsn)
+		require.Equal(t, src[0][:2], got[:2], "line %d: %q is shown as %q", snap.Line, lines[snap.Line-1], snap.CurrentInsn)
+		if snap.Line == q.line("fill") {
+			snap = q.runTo("pushed32")
+			continue
+		}
+		snap = q.do(q.eng.StepInstruction)
+	}
+	assert.Equal(t, 64, snap.Machine.Bits)
+}
+
+func TestQEMUAddressBreakpoints(t *testing.T) {
+	q, snap := newQEMUSession(t, basesProgram)
+	next := snap.RIP + 3
+	require.NoError(t, q.eng.SetAddressBreakpoints([]uint64{next}))
+	require.ErrorIs(t, q.eng.RunToAddress(next+1), ErrMidInstruction)
+	snap = q.do(func() error { return q.eng.RunToAddress(next + 2) })
+	assert.Equal(t, next, snap.RIP, "the breakpoint comes first")
+}
+
+// waitKey waits for a key in the BIOS.
+const waitKey = `.code16
+start:
+	xor %ax, %ax
+	int $0x16 # wait
+	nop # after
+1:	jmp 1b
+` + bootEnd
+
+func TestQEMUPauseInTheBIOS(t *testing.T) {
+	master, slave, err := pty.Open()
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = master.Close(), slave.Close() })
+	eng, spec := qemuFixture(t, toolchain.GASBackend{}, toolchain.MachineBootSector, waitKey)
+	spec.TTY = slave.Name()
+	ch, _ := qemuStart(t, eng, spec)
+	q := &qemuSession{t, eng, ch, waitKey, filepath.Join(filepath.Dir(spec.BinaryPath), "main.s")}
+	require.NoError(t, q.eng.Continue())
+	waitEvent(t, q.ch, EventRunning, qemuTimeout)
+	time.Sleep(300 * time.Millisecond) // for the BIOS to reach its wait loop
+	snap := q.do(q.eng.Interrupt)
+	assert.Equal(t, uint64(0xf0000), snap.RIP&^0xffff)
+	assert.Empty(t, snap.File)
+	assert.Zero(t, snap.Line)
+	require.NotEmpty(t, snap.Disasm)
+	assert.Equal(t, snap.RIP, snap.Disasm[0].Address, "nothing says where an instruction before it starts")
+	assert.NotEmpty(t, snap.CurrentInsn)
+
+	require.NoError(t, q.eng.SetBreakpoints([]Breakpoint{{File: q.file, Line: q.line("after")}}))
+	_, err = master.WriteString("a") // the BIOS reads keys from the serial port too
+	require.NoError(t, err)
+	snap = q.do(q.eng.Continue)
+	assert.Equal(t, q.line("after"), snap.Line)
 }

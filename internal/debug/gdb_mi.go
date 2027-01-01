@@ -25,7 +25,6 @@ import (
 const (
 	minReadMemoryLen = 1
 	maxReadMemoryLen = 4096
-	stackPreviewSize = StackPreviewSlots * 8
 
 	eventBuffer    = 64
 	commandTimeout = 5 * time.Second // every MI command issued after startup
@@ -214,6 +213,7 @@ type gdbSession struct {
 	// only runEvents uses it.
 	machineDir   string // the build folder; "" for every other session
 	machineStart uint64
+	lines        lineTable   // of the binary, read at the start
 	shutDown     atomic.Bool // the machine has reset or powered off
 }
 
@@ -451,6 +451,7 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 	}
 	if spec.Machine != nil {
 		s.machineDir, s.machineStart = dir, start
+		s.lines = loadLineTable(spec.BinaryPath)
 	}
 	s.conn.setOnRecord(s.handleRecord)
 	// Publish before the first command so a concurrent Stop can end startup.
@@ -2507,7 +2508,12 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 	readMemo := stopMemory(snap.RSP, stackBytes, func(addr uint64, n int) ([]byte, error) {
 		return s.readMemory(ctx, fmt.Sprintf("0x%x", addr), n)
 	})
-	snap.Disasm = s.disassembleAround(ctx, snap.RIP)
+	if machine != nil && machine.Bits != 64 {
+		snap.File, snap.Line = s.lines.lookup(snap.RIP)
+		snap.Disasm = s.machineDisasm(ctx, snap.RIP, machine.Bits)
+	} else {
+		snap.Disasm = s.disassembleAround(ctx, snap.RIP)
+	}
 	// Before the shorter reads of the pointers, which it then answers too.
 	if s.machineDir == "" { // the kernel that would answer is not Linux
 		snap.SyscallCall = syscallCall(snap.Syscall, snap.insnBytes(), snap.RIP, raw, maps, readMemo)
