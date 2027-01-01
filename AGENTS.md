@@ -76,7 +76,7 @@ make vuln           # govulncheck: known vulnerabilities in code we call (needs 
 - Name a test that measures allocations with `Allocs` in the function name; `make perf` selects them with `-run Allocs`. When a change needs a larger frame budget, raise it in `frameScenarios` (`internal/ui/panels/shell_bench_test.go`) in the same commit.
 - `make bench-compare` checks a branch for slower frames; it needs the network once for benchstat and is best run on an idle machine. Compare the timings of any two commits with `go run golang.org/x/perf/cmd/benchstat@latest old.txt new.txt` on two `make bench` files from the same machine.
 - Name GDB integration tests in `internal/debug` with `GDB` in the function name; `make gdb-matrix` selects them with `-test.run GDB`. It runs all `internal/headless` tests. Leave `GDB` out of the name of an `internal/debug` test that needs gcc: the containers have none, and a skipped test fails the row.
-- Run `make gdb-matrix` after changing `internal/debug` or `internal/headless`: GDB 12–18 differ in argument quoting and `record full` behavior, so passing on the local GDB is not enough.
+- Run `make gdb-matrix` after changing `internal/debug` or `internal/headless`: GDB 12–18 differ in argument quoting and `record full` behavior, so passing on the local GDB is not enough. The GDB matrix workflow runs it for a pull request that touches either.
 - The CI workflow runs `make ci-static` and `make ci-test PART=k/3` as separate jobs. A check added to `make ci` must be in one of the two targets to run there.
 
 ---
