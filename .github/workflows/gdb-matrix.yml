@@ -1,0 +1,48 @@
+# Runs `make gdb-matrix` (the GDB integration and headless tests on GDB 12 to 18) when the
+# debugger code changes. It also runs weekly, because the container images move on.
+name: GDB matrix
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - internal/debug/**
+      - internal/headless/**
+      - scripts/gdb-matrix.sh
+      - .github/workflows/gdb-matrix.yml
+  pull_request:
+    paths:
+      - internal/debug/**
+      - internal/headless/**
+      - scripts/gdb-matrix.sh
+      - .github/workflows/gdb-matrix.yml
+  schedule:
+    - cron: "11 6 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: gdb-matrix-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  gdb-matrix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          # Its cache is the one the Security workflow's jobs share, and the first job to
+          # finish writes it: this one's two test binaries would leave them little.
+          cache: false
+      - run: make gdb-matrix CONTAINER=docker
+      - name: Show the log of each GDB, without the tests that passed
+        if: failure()
+        run: tail -n +1 build/gdb-matrix/*.log | grep -vE '^\s*(=== |--- PASS)'

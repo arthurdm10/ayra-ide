@@ -1,5 +1,6 @@
 # Runs `make ci` (go.mod check, build, vet, lint, allocation tests, race tests) on every pull
-# request and on main. A skipped test fails it, so every tool is installed here.
+# request and on main, as jobs side by side: all of it but the race tests in one, and the race
+# tests in parts. A skipped test fails it, so every tool is installed here.
 name: CI
 
 on:
@@ -16,7 +17,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  ci:
+  ci-static:
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     steps:
@@ -26,6 +27,20 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          # Its cache has one key for every job of every workflow, and only the first to
+          # finish writes it: the race build would never be kept.
+          cache: false
+      # A key for each commit, and the latest one with the same modules to start from: a
+      # cache found by its whole key is not saved again, and Go drops from it what it has
+      # not used for five days.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/.cache/golangci-lint
+            ~/go/pkg/mod
+          key: go-ci-static-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
+          restore-keys: go-ci-static-${{ hashFiles('go.mod', 'go.sum') }}-
       - name: Install the toolchain and Gio's headers
         run: |
           sudo apt-get update
@@ -35,4 +50,55 @@ jobs:
             libxkbcommon-dev libxkbcommon-x11-dev libegl-dev libgles-dev
       - name: Install golangci-lint
         run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
-      - run: make ci
+      # `make ci` itself, with its tests taken as run: a check added to it runs here.
+      - run: make --assume-old=ci-test ci
+
+  ci-test:
+    name: ci-test ${{ matrix.part }}/${{ strategy.job-total }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # One job for each number, and as many parts as there are numbers. They are 1 to
+        # that count: test-fast refuses a larger one, so no part can be left out unseen.
+        part: [1, 2, 3]
+    steps:
+      # The steps of ci-static, with the cache of the race build, which every part shares.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/.cache/golangci-lint
+            ~/go/pkg/mod
+          key: go-ci-test-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
+          restore-keys: go-ci-test-${{ hashFiles('go.mod', 'go.sum') }}-
+      - name: Install the toolchain and Gio's headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc gcc-multilib binutils gdb nasm clang fontconfig pkg-config \
+            libwayland-dev libx11-dev libx11-xcb-dev libxcursor-dev libxfixes-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libegl-dev libgles-dev
+      - run: make ci-test
+        env:
+          PART: ${{ matrix.part }}/${{ strategy.job-total }}
+
+  # The ruleset for pull requests to main requires the check named "ci".
+  ci:
+    needs: [ci-static, ci-test]
+    if: always() # a skipped job would count as passed
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - run: for r in $RESULTS; do test "$r" = success; done
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}

@@ -327,10 +327,12 @@ func TestClangMemoryConstantsMacroBound(t *testing.T) {
 		defer close(done)
 		idx.ClangMemoryConstants("main.s")
 	}()
+	// Unbounded, it would run for days. It takes under a second, but seconds
+	// on a machine where every core is busy with other tests.
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
-		require.FailNow(t, "still running after 5s")
+	case <-time.After(time.Minute):
+		require.FailNow(t, "still running after a minute")
 	}
 }
 

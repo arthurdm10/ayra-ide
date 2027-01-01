@@ -2829,7 +2829,10 @@ func TestControllerCrashCloneAndLog(t *testing.T) {
 	snap := ctrl.Snapshot()
 	snap.Debug.Crash.Summary = "mutated"
 	require.NotEqual(t, "mutated", ctrl.Snapshot().Debug.Crash.Summary, "cloneDebugSnapshot did not deep-copy Crash")
-	require.True(t, slices.ContainsFunc(ctrl.Snapshot().Logs, func(s string) bool { return strings.Contains(s, "[crash] Null pointer") }), "expected [crash] log line, got %v", ctrl.Snapshot().Logs)
+	// The line is logged a moment after the snapshot is stored.
+	waitUntil(t, 2*time.Second, "[crash] log line", func() bool {
+		return slices.ContainsFunc(ctrl.Snapshot().Logs, func(s string) bool { return strings.Contains(s, "[crash] Null pointer") })
+	})
 }
 
 func TestControllerSetNextInstructionAtLineFiltersFile(t *testing.T) {

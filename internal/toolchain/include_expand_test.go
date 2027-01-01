@@ -264,7 +264,10 @@ func TestExpandIncludesLimit(t *testing.T) {
 func TestExpandIncludesLimitCountsIncludesOnly(t *testing.T) {
 	dir := t.TempDir()
 	writeFiles(t, dir, map[string]string{"a.s": "cld\n"})
-	large := strings.Repeat("nop\n", maxExpandedBytes/4+1)
+	// Comments: every statement is searched for directives, which takes most
+	// of a minute under the race detector and is not what is tested here.
+	line := "# " + strings.Repeat("x", 1<<10) + "\n"
+	large := strings.Repeat(line, maxExpandedBytes/len(line)+1)
 	for _, tt := range []struct {
 		src     string
 		changed bool

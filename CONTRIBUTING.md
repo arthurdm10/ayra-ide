@@ -18,7 +18,7 @@ make test-fast    # every test once, in parallel
 make ci           # what the pull request check runs
 ```
 
-If you change `internal/debug` or `internal/headless`, run `make gdb-matrix` too. It uses podman (`make gdb-matrix CONTAINER=docker` for docker) and runs the debugger tests on GDB 12 to 18, which do not all behave the same. The pull request check does not run it.
+If you change `internal/debug` or `internal/headless`, run `make gdb-matrix` too. It uses podman (`make gdb-matrix CONTAINER=docker` for docker) and runs the debugger tests on GDB 12 to 18, which do not all behave the same. A pull request that changes either package gets that run as a check of its own.
 
 Pull requests also get a security check: `make vuln` looks for known vulnerabilities in the dependencies, and CodeQL looks for security bugs in the code.
 

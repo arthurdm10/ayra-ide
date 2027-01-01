@@ -17,7 +17,7 @@ BENCH_COUNT ?= 10
 WINDOW_FRAMES ?= 200x
 WINDOW_COUNT  ?= 6
 
-.PHONY: build run install uninstall test test-fast test-race vet lint perf bench bench-compare bench-window ci gdb-matrix rr-test check-links tidy-check vuln clean
+.PHONY: build run install uninstall test test-fast test-race vet lint perf bench bench-compare bench-window ci ci-static ci-test gdb-matrix rr-test check-links tidy-check vuln clean
 
 build:
 	$(GO) build -tags $(TAGS) -ldflags "$(LDFLAGS)" -o $(BIN) $(PKG)
@@ -50,9 +50,10 @@ run: build
 test:
 	$(GO) test -tags $(TAGS) -v ./...
 
-# test-fast runs the same tests in parallel shards; RACE=1 adds the race detector.
+# test-fast runs the same tests in parallel shards; RACE=1 adds the race
+# detector, PART=k/n runs the k-th of n parts.
 test-fast:
-	GO="$(GO)" TAGS="$(TAGS)" RACE="$(RACE)" NO_SKIP="$(NO_SKIP)" bash scripts/test-fast.sh
+	GO="$(GO)" TAGS="$(TAGS)" RACE="$(RACE)" NO_SKIP="$(NO_SKIP)" PART="$(PART)" bash scripts/test-fast.sh
 
 test-race:
 	$(GO) test -race -tags $(TAGS) ./...
@@ -89,10 +90,19 @@ bench-window:
 	set -o pipefail; $(GO) test -tags "$(TAGS) windowbench" -run '^$$' -bench '^BenchmarkWindowFrame$$' -benchtime $(WINDOW_FRAMES) -count $(WINDOW_COUNT) ./internal/ui/panels | tee build/bench/window-$$(git rev-parse --short HEAD).txt
 
 # ci is the full gate: any skipped test fails it, so a missing tool cannot
-# silently pass.
-ci: tidy-check build vet lint perf
-	./$(BIN) --doctor
+# silently pass. The CI workflow runs it on separate machines: once without
+# ci-test (make --assume-old=ci-test ci), and ci-test in parts (PART=k/n). So
+# what is added to ci runs there too, and the tests stay in ci-test.
+ci: ci-static ci-test
+
+# Under make -j the tests wait for ci-static: each of the two uses every core.
+.NOTPARALLEL: ci
+
+ci-test:
 	$(MAKE) test-fast RACE=1 NO_SKIP=1
+
+ci-static: tidy-check build vet lint perf
+	./$(BIN) --doctor
 	@out=$$(env -u DISPLAY -u WAYLAND_DISPLAY ./$(BIN) --grade --format text \
 		--tests internal/headless/testdata/grade/tests internal/headless/testdata/grade/programs); \
 	code=$$?; echo "$$out"; \

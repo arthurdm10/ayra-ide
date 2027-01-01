@@ -13,8 +13,9 @@ import (
 	"time"
 )
 
-// doctorTimeout bounds each version probe so a hung binary cannot stall --doctor.
-const doctorTimeout = 5 * time.Second
+// doctorTimeout bounds each version probe so a hung binary cannot stall
+// --doctor. The first start of clang after a boot can take over five seconds.
+const doctorTimeout = 30 * time.Second
 
 // minGDBMajor is the oldest GDB whose MI3 output the debug engine is tested against.
 const minGDBMajor = 12
