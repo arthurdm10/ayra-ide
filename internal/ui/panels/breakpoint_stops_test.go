@@ -35,7 +35,7 @@ func TestBreakpointOnALineWithoutCode(t *testing.T) {
 		}
 		return out
 	}
-	const below, never = "No code here: stops at the next instruction", "No code from here on: never stops"
+	const below, never = "No code here: applies to the next instruction", "No code from here on: never reached"
 	assert.Equal(t, []app.BreakpointMark{app.BreakpointBelow, app.PlainBreakpoint, app.BreakpointNever}, marks())
 	drawn := labels(&ts.router)
 	for _, want := range []string{"# start", "movq $1, %rax", "# end", below, never} {

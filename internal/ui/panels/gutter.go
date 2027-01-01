@@ -202,14 +202,14 @@ func (st *lineStops) mark(line int, o app.BreakpointOptions) app.BreakpointMark 
 	return o.Mark()
 }
 
-// note says why the breakpoint with options o does not stop on the 0-based line,
+// note says why the breakpoint with options o does not act on the 0-based line,
 // or is "".
 func (st *lineStops) note(line int, o app.BreakpointOptions) string {
 	switch st.mark(line, o) {
 	case app.BreakpointBelow:
-		return "No code here: stops at the next instruction"
+		return "No code here: applies to the next instruction"
 	case app.BreakpointNever:
-		return "No code from here on: never stops"
+		return "No code from here on: never reached"
 	}
 	return ""
 }
