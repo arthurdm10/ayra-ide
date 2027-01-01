@@ -90,8 +90,9 @@ bench-window:
 	set -o pipefail; $(GO) test -tags "$(TAGS) windowbench" -run '^$$' -bench '^BenchmarkWindowFrame$$' -benchtime $(WINDOW_FRAMES) -count $(WINDOW_COUNT) ./internal/ui/panels | tee build/bench/window-$$(git rev-parse --short HEAD).txt
 
 # ci is the full gate: any skipped test fails it, so a missing tool cannot
-# silently pass. The CI workflow runs its two halves on separate machines, and
-# ci-test in parts (PART=k/n).
+# silently pass. The CI workflow runs it on separate machines: once without
+# ci-test (make --assume-old=ci-test ci), and ci-test in parts (PART=k/n). So
+# what is added to ci runs there too, and the tests stay in ci-test.
 ci: ci-static ci-test
 
 ci-test:
