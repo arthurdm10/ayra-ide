@@ -240,6 +240,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Following a jump in a short disassembly pane could leave its destination out of view.
 - The console input field ran past the right edge of the window.
 - The sidebar stayed wide after leaving the **Learn** tab.
+- `--doctor` no longer reports a tool as `BROKEN` when its first start takes more than five seconds, as Clang's can after a boot. A version command now has 30 seconds.
 - A command typed in the GDB console that would make GDB wait for more lines (such as `define`, `commands`, `if` or a bare `python`) is refused, with a message that says to load it with `source`. It used to break the debug session.
 - With one folder open in two windows, saving the breakpoints and watched values of one no longer overwrites those of the other.
 - Breakpoints no longer return on another copy of their line after you discard unsaved edits.

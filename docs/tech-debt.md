@@ -148,6 +148,14 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceiling:** rr 5.5.0 with GDB 12 (Ubuntu 22.04) and rr 5.6.0 with GDB 13 (Debian bookworm) are untested: they do not know the AMD Zen 4 processor of the development machine. rr 5.7.0 is tested only without its syscall buffer (`rr record -n`), because with it rr needs `kernel.perf_event_paranoid` at 1 or lower.
 - **Upgrade path:** on a machine with an older processor and `kernel.perf_event_paranoid=1`, add the two rows and drop the `-n` wrapper.
 
+## GDB 12 and 13 cannot write extended registers on some processors
+
+- **Where:** `xstateUnwritable` in `internal/debug/gdb_mi_linux_test.go`.
+- **What was found:** on GitHub's runners, GDB 12.1 and 13.1 answer `Couldn't write extended state status: Bad address` when they set an SSE or AVX register or call a function of the program. GDB 14 to 18 do both there, and all seven do on the AMD Zen 4 development machine.
+- **What was done:** `TestGDBEngineSIMDReadAndEdit` and `TestGDBCheckExprCallsNoFunction` end early on that answer from a GDB older than 14, so that the GDB matrix can run on those runners.
+- **Ceiling:** on such a machine with GDB 12 or 13, editing a SIMD lane and evaluating an expression that calls a function fail with GDB's message, and no test covers them there.
+- **Upgrade path:** when the engine sees that message, say that GDB 14 or newer is needed.
+
 ## Annotations share GDB's breakpoints
 
 - **Where:** `internal/app/annotations.go`; `syncBreakpoints` and `applyPending` in `internal/app/breakpoints.go`.
