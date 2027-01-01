@@ -64,6 +64,7 @@ func TestQEMUProject(t *testing.T) {
 	c.StartDebug("", "boot.s")
 	waitUntil(t, 20*time.Second, "the first stop", func() bool { return c.Snapshot().DebugState == DebugStopped })
 	assert.Equal(t, "Paused @ line 3 (RIP 0x7c00)", c.Snapshot().StatusText, logs())
+	assert.NotContains(t, logs(), "deprecated", "QEMU warns about an option")
 	c.StepDebug("continue")
 	answer()
 

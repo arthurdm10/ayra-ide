@@ -148,7 +148,7 @@ func (s *gdbSession) attachMachine(ctx context.Context, qemu string, spec Launch
 	args := append(QEMUArgs(*spec.Machine, spec.BinaryPath, serial),
 		"-no-shutdown", "-S", "-d", "cpu_reset", "-D", machineLog,
 		"-chardev", "socket,id=gdb,fd=3,server=on,wait=off", "-gdb", "chardev:gdb",
-		"-chardev", "socket,id=qmp,fd=4,server=on,wait=off", "-mon", "chardev=qmp,mode=control")
+		"-chardev", "socket,id=qmp,fd=4,server=on,wait=off", "-qmp", "chardev:qmp")
 	cmd := exec.Command(qemu, args...)
 	cmd.Dir = dir
 	cmd.ExtraFiles = []*os.File{socket, control} // descriptors 3 and 4

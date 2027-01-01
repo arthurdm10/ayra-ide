@@ -189,7 +189,8 @@ Under **Run** every one of these ends QEMU. Debug shows where it happened.
 
 ## Limits
 
-- Step Out, call frames, ABI checks, Continue until Call, and counted steps in the GDB console (`stepi 5`) work only in 64-bit code.
+- There are no call frames, so the Stack tab has no labels and no slot can be guarded.
+- Step Out, ABI checks, Continue until Call, and counted steps in the GDB console (`stepi 5`) work only in 64-bit code.
 - Rec, Record and Replay, syscall catchpoints, testcases, `--headless` and `--grade` are for Linux programs and refuse a machine project.
 - While CS has a base, a log message or trace breakpoint prints nothing. The Console says so once.
 - Timer and keyboard interrupts do not arrive while you step. They do after Continue.
