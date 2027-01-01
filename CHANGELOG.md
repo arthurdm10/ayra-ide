@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Changed
+- The breakpoint dialog shows the code of the line and asks whether to stop or to log a message, with the message field only for logging. **Enabled** is a checkbox, **Remove** stands apart from **Save** and only shows for a breakpoint that exists, and the fields scroll in a short window.
 - Disabled breakpoints are grey instead of the color of active ones, in the gutter, the Debug sidebar, the Disasm tab and beside folded lines.
 - The gutter marks a breakpoint on a line without code, which stops at the next instruction (`◒`), or never when there is none below (`⊘`). Resting the pointer on it says so.
 - The Debug sidebar shows the code of each breakpoint's line, and why one does not stop there.

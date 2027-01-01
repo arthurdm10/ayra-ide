@@ -336,6 +336,47 @@ func compactButtonFrame(
 	})
 }
 
+// Checkbox draws a box with a check mark while checked, and label beside it.
+func Checkbox(gtx layout.Context, th *uitheme.ResolvedTheme, sec config.FontSection, btn *widget.Clickable, label string, checked bool) layout.Dimensions {
+	p := th.Palette
+	return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		semantic.CheckBox.Add(gtx.Ops)
+		semantic.SelectedOp(checked).Add(gtx.Ops)
+		dims := layout.UniformInset(unit.Dp(3)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					size := th.Section(sec).Size
+					side := gtx.Sp(size) + gtx.Dp(unit.Dp(2))
+					box, r := image.Pt(side, side), gtx.Dp(unit.Dp(3))
+					if !checked {
+						border := p.TextMuted
+						if btn.Hovered() {
+							border = p.Accent
+						}
+						strokeInsetRoundedBox(gtx.Ops, box, r, max(gtx.Dp(unit.Dp(1)), 1), border)
+						return layout.Dimensions{Size: box}
+					}
+					fillRoundedBox(gtx.Ops, box, r, p.Accent)
+					defer op.Offset(image.Pt(gtx.Dp(unit.Dp(1)), gtx.Dp(unit.Dp(1)))).Push(gtx.Ops).Pop()
+					DrawIcon(gtx, IconCheck, size, p.Bg)
+					return layout.Dimensions{Size: box}
+				}),
+				layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					l := th.Label(sec, font.Medium, label)
+					l.Color = p.Text
+					l.MaxLines = 1
+					return l.Layout(gtx)
+				}),
+			)
+		})
+		if gtx.Focused(btn) {
+			strokeInsetRoundedBox(gtx.Ops, dims.Size, gtx.Dp(unit.Dp(4)), max(gtx.Dp(th.FocusRingWidth), 1), p.FocusRing)
+		}
+		return dims
+	})
+}
+
 // Pill renders a compact rounded capsule badge for status tags and RFLAGS indicators
 // using sec's bold font metrics and the supplied background and foreground colors.
 func Pill(gtx layout.Context, th *uitheme.ResolvedTheme, sec config.FontSection, txt string, bg, fg color.NRGBA) layout.Dimensions {

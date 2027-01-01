@@ -152,24 +152,33 @@ func (g *BreakpointGutter) HandleHover(line int) *gutter.HoverInfo {
 
 // lineStops remembers where breakpoints on the lines of the active tab stop.
 type lineStops struct {
+	tabID     string
 	content   string
 	assembler toolchain.Kind
-	stops     []lang.LineStop // of assembly source with breakpoints, else empty
+	stops     []lang.LineStop // of assembly source, else empty
 }
 
 // syncStops reads the source again when it changed. Only a tab with breakpoints
 // needs it.
 func (g *BreakpointGutter) syncStops(snap app.StateSnapshot) {
 	st := &g.stops
-	id := snap.ActiveTabID
-	if len(snap.Breakpoints) == 0 || !strings.HasPrefix(id, "scratch:") && !workspace.IsAssemblyFile(id) {
+	if len(snap.Breakpoints) == 0 {
 		*st = lineStops{}
 		return
 	}
-	if len(st.stops) > 0 && st.content == snap.ActiveContent && st.assembler == snap.Assembler {
+	if st.tabID == snap.ActiveTabID && st.content == snap.ActiveContent && st.assembler == snap.Assembler {
 		return
 	}
-	*st = lineStops{snap.ActiveContent, snap.Assembler, lang.LineStops(snap.ActiveContent, string(snap.Assembler))}
+	*st = readLineStops(snap)
+}
+
+func readLineStops(snap app.StateSnapshot) lineStops {
+	id := snap.ActiveTabID
+	st := lineStops{tabID: id, content: snap.ActiveContent, assembler: snap.Assembler}
+	if strings.HasPrefix(id, "scratch:") || workspace.IsAssemblyFile(id) {
+		st.stops = lang.LineStops(st.content, string(st.assembler))
+	}
+	return st
 }
 
 // at returns where a breakpoint on the 0-based line stops.

@@ -5,9 +5,11 @@ import (
 	"testing"
 
 	"github.com/arthurdm10/ayra-ide/internal/app"
+	"github.com/arthurdm10/ayra-ide/internal/config"
 
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -39,6 +41,7 @@ func TestBreakpointDialogBlocksInvalidLog(t *testing.T) {
 	d := ts.shell.bpDialog
 	id := openBreakpointDialog(ts, 2, app.BreakpointOptions{})
 
+	d.logs = true
 	d.logMsg.SetText("{")
 	ts.frame()
 	require.Equal(t, statusError, d.statusKind)
@@ -51,11 +54,11 @@ func TestBreakpointDialogBlocksInvalidLog(t *testing.T) {
 
 func TestBreakpointDialogIsCentered(t *testing.T) {
 	ts := newTestShell(t, nil)
-	openBreakpointDialog(ts, 2, app.BreakpointOptions{})
-	top, bottom := ts.tipBounds("Breakpoint — "), ts.lastBounds("Save")
+	openBreakpointDialog(ts, 15, app.BreakpointOptions{})
+	top, bottom := ts.tipBounds("New breakpoint on line "), ts.lastBounds("Save")
 	require.InDelta(t, ts.h, top.Min.Y+bottom.Max.Y, 4, "title at %v, buttons at %v, window height %d", top, bottom, ts.h)
-	wide := ts.lastBounds("[x] Enabled")
-	require.InDelta(t, ts.w, wide.Min.X+wide.Max.X, 4, "at %v, window width %d", wide, ts.w)
+	fields := ts.lastBounds(ts.shell.bpDialog.code) // those of the list it is in, as wide as the panel
+	require.InDelta(t, ts.w, fields.Min.X+fields.Max.X, 4, "at %v, window width %d", fields, ts.w)
 }
 
 func TestBreakpointDialogEscCancels(t *testing.T) {
@@ -92,6 +95,7 @@ func TestBreakpointDialogShowsLiveCheck(t *testing.T) {
 		ts := newTestShell(t, nil)
 		d := ts.shell.bpDialog
 		openBreakpointDialog(ts, 2, app.BreakpointOptions{})
+		d.logs = true
 		d.logMsg.SetText("{$rax}")
 		waitUntilTrue(t, "static answer", func() bool {
 			ts.frame()
@@ -109,17 +113,20 @@ func TestBreakpointDialogShowsLiveCheck(t *testing.T) {
 		ts.dbg.evalFail.Store(true)
 		d := ts.shell.bpDialog
 		openBreakpointDialog(ts, 2, app.BreakpointOptions{})
+		d.logs = true
 		d.logMsg.SetText("{nosuch}")
 		waitUntilTrue(t, "live error", func() bool {
 			ts.frame()
 			return d.statusKind == statusError && strings.Contains(d.status, "nosuch")
 		})
 		ts.dbg.evalFail.Store(false)
+		d.logs = true
 		d.logMsg.SetText("{f()}")
 		waitUntilTrue(t, "note on a call", func() bool {
 			ts.frame()
 			return d.statusKind == statusNote && strings.Contains(d.status, "may call a function")
 		})
+		d.logs = true
 		d.logMsg.SetText("{$rax}")
 		waitUntilTrue(t, "live success", func() bool {
 			ts.frame()
@@ -230,4 +237,50 @@ func TestBreakpointDialogCancelAndRemoveRestoreBackground(t *testing.T) {
 			require.True(t, ts.ctrl.HasBreakpoint(id, 0), "F9 did not toggle breakpoint after %s", tc.name)
 		})
 	}
+}
+
+// Logging is a choice of its own: its message is kept but not saved while the
+// breakpoint is set to stop, and is needed while it is set to log.
+func TestBreakpointDialogStopOrLog(t *testing.T) {
+	ts := newTestShell(t, nil)
+	d := ts.shell.bpDialog
+	id := ts.ctrl.Snapshot().ActiveTabID
+	orig := app.BreakpointOptions{LogMessage: "n={$rax}"}
+	require.NoError(t, ts.ctrl.SetBreakpointOptions(id, 15, orig))
+	openBreakpointDialog(ts, 15, orig)
+	require.True(t, d.logs, "a logpoint opens as one")
+	assert.Contains(t, labels(&ts.router), "xor rax, rax", "the code of the line")
+
+	ts.clickLabel("Stop", 0)
+	ts.settle()
+	ts.clickLabel("Save", 0)
+	ts.settle()
+	got, _ := ts.ctrl.BreakpointAt(id, 15)
+	assert.Equal(t, app.BreakpointOptions{}, got)
+
+	openBreakpointDialog(ts, 15, got)
+	ts.clickLabel("Log a message", 0)
+	ts.settle()
+	assert.True(t, ts.focused(&d.logMsg), "the message is next to write")
+	assert.Equal(t, statusNote, d.statusKind, "not written yet is no error")
+	ts.clickLabel("Save", 0)
+	ts.settle()
+	assert.True(t, d.IsOpen(), "saved a logpoint without a message")
+	d.logMsg.SetText("hit")
+	ts.clickLabel("Enabled", 0)
+	ts.settle()
+	ts.clickLabel("Save", 0)
+	ts.settle()
+	got, _ = ts.ctrl.BreakpointAt(id, 15)
+	assert.Equal(t, app.BreakpointOptions{Disabled: true, LogMessage: "hit"}, got)
+}
+
+// In a window too short for all of it, the fields scroll and the buttons stay.
+func TestBreakpointDialogFitsAShortWindow(t *testing.T) {
+	ts := newTestShell(t, func(c *config.Config) { c.Accessibility.UIScale = 2.5 })
+	ts.resize(1280, 800)
+	openBreakpointDialog(ts, 2, app.BreakpointOptions{LogMessage: "hit"})
+	ts.settle()
+	assert.LessOrEqual(t, ts.lastBounds("Save").Max.Y, 800)
+	assert.GreaterOrEqual(t, ts.tipBounds("New breakpoint on line ").Min.Y, 0)
 }
