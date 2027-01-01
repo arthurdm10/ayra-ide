@@ -77,6 +77,12 @@ func TestConsoleFilterSeesAFullLogChange(t *testing.T) {
 	assert.Contains(t, labels(&ts.router), "ERROR: new")
 }
 
+func TestConsoleDebugFilterKeepsSyscallsAndRecording(t *testing.T) {
+	for _, line := range []string{"[syscall] entry write (1)", "[record] stopped"} {
+		assert.True(t, consoleLineMatches(line, false, consoleFilterDebug), line)
+	}
+}
+
 func TestAddWatchpointShowsItsForm(t *testing.T) {
 	ts := newTestShell(t, nil)
 	s := ts.shell

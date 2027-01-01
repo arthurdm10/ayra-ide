@@ -58,6 +58,8 @@ func consoleLineMatches(line string, isDiag bool, filter consoleFilter) bool {
 			strings.HasPrefix(line, "[rr]") ||
 			strings.HasPrefix(line, "[trace]") ||
 			strings.HasPrefix(line, "[watch]") ||
+			strings.HasPrefix(line, "[syscall]") ||
+			strings.HasPrefix(line, "[record]") ||
 			strings.HasPrefix(line, "[guard]")
 	case consoleFilterErrors:
 		return isDiag || strings.Contains(line, "ERROR") || strings.Contains(line, "error:") || strings.HasPrefix(line, "[error]")
