@@ -197,9 +197,23 @@ type gdbSession struct {
 	endPos       replayPos         // of the end, once a stop has asked for it; guarded by gatherMu
 	startGuard   string            // GDB number of guardStart's breakpoint, "" if unset; guarded by bpMu
 	atHistoryEnd bool
-	rr           *exec.Cmd  // the `rr replay` server; guarded by killMu until reaping
-	rrPipes      []*os.File // read ends of rr's output, drained by rrIO
-	rrIO         sync.WaitGroup
+
+	// The process that serves the target, `rr replay` or QEMU; nil for a program
+	// that GDB runs itself. startServer sets the first four.
+	server       *exec.Cmd  // guarded by killMu until reaping
+	serverPipes  []*os.File // read ends of its output, drained by serverIO
+	serverIO     sync.WaitGroup
+	serverGone   chan struct{}          // closed once it has closed its output
+	serverReaped bool                   // guarded by killMu
+	serverQuit   atomic.Bool            // it ended by itself, and runEvents has to say so
+	serverLine   atomic.Pointer[string] // the last line QEMU wrote to stderr
+
+	// Machine sessions (LaunchSpec.Machine). machineDir never changes.
+	// machineStart is where the machine starts the program, and 0 once it has;
+	// only runEvents uses it.
+	machineDir   string // the build folder; "" for every other session
+	machineStart uint64
+	shutDown     atomic.Bool // the machine has reset or powered off
 }
 
 func (s *gdbSession) isDead() bool {
@@ -218,7 +232,9 @@ func (s *gdbSession) kill() {
 	s.killMu.Lock()
 	if !s.reaping {
 		killProcessGroup(s.cmd)
-		killProcessGroup(s.rr)
+		if !s.serverReaped {
+			killProcessGroup(s.server)
+		}
 	}
 	s.killMu.Unlock()
 	_ = s.stdin.Close()
@@ -307,6 +323,9 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 	}
 	spec.BinaryPath = filepath.Join(dir, filepath.Base(abs))
 	replay := spec.ReplayTrace != ""
+	if replay && spec.Machine != nil {
+		return nil, errors.New("an rr recording cannot run on an emulated machine")
+	}
 	var rrPath, rrTTY string
 	if replay {
 		var err error
@@ -317,11 +336,25 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 		rrTTY = spec.TTY
 		spec.TTY, spec.WorkDir, spec.StdinPath, spec.Args, spec.RecordMaxInsns = "", "", "", nil, 0
 	}
+	var qemu, serial string
+	var start uint64
+	if spec.Machine != nil {
+		if qemu, err = exec.LookPath(QEMU); err != nil {
+			return nil, errors.New(QEMU + " not found on PATH")
+		}
+		if start, err = machineEntry(*spec.Machine, spec.BinaryPath); err != nil {
+			return nil, err
+		}
+		serial = spec.TTY
+		spec.TTY, spec.WorkDir, spec.StdinPath, spec.Args, spec.RecordMaxInsns = "", "", "", nil, 0
+		spec.StopAtMain, spec.StopAtEntry = false, true
+	}
+	local := !replay && spec.Machine == nil // GDB runs the program itself
 	if strings.ContainsAny(spec.WorkDir, "\x00\n\r") {
 		return nil, errors.New("working directory contains unsupported control character (NUL/CR/LF)")
 	}
 	var script string
-	if !replay {
+	if local {
 		if script, err = launcherScript(spec.BinaryPath, spec.Args, spec.StdinPath); err != nil {
 			return nil, err
 		}
@@ -336,7 +369,10 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 	configureProcessGroup(cmd)
 	shell := "/bin/sh"
 	var launcher *os.File
-	if !replay {
+	if spec.Machine != nil {
+		cmd.Dir = dir // where its socket is
+	}
+	if local {
 		if launcher, shell, err = writeLauncher(script); err != nil {
 			return nil, fmt.Errorf("write the program launcher: %w", err)
 		}
@@ -412,6 +448,9 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 		s.replay, s.stopAtMain, s.startKnown = true, spec.StopAtMain, make(chan struct{})
 		s.recordMode, s.recordMax = RecordReplay, 0
 	}
+	if spec.Machine != nil {
+		s.machineDir, s.machineStart = dir, start
+	}
 	s.conn.setOnRecord(s.handleRecord)
 	// Publish before the first command so a concurrent Stop can end startup.
 	e.sessMu.Lock()
@@ -449,7 +488,7 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 	s.gatherMu.Unlock()
 
 	setup := startupCommands(spec)
-	if !replay {
+	if local {
 		// The launcher is only run when GDB starts the program through SHELL.
 		setup = append(setup, "-gdb-set startup-with-shell on")
 	} else {
@@ -484,6 +523,12 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 		}
 		return s.events, nil
 	}
+	if spec.Machine != nil {
+		if err := s.attachMachine(ctx, qemu, spec, serial); err != nil {
+			return fail(err)
+		}
+		return s.events, nil
+	}
 
 	entry := entryCommands(spec)
 	for _, mi := range entry[:len(entry)-1] {
@@ -507,6 +552,7 @@ func (e *GDBEngine) runEvents(s *gdbSession) {
 	for {
 		rec, ok := s.conn.next()
 		if !ok {
+			s.reportServerExit()
 			return
 		}
 		switch rec.Kind {
@@ -587,6 +633,13 @@ func (e *GDBEngine) runEvents(s *gdbSession) {
 					cancel()
 					return
 				}
+				// Before anything that waits for a stop of its own takes it.
+				if s.isShutdownStop(rec.Line) {
+					if s.machineShutdown(rec.Line) {
+						return
+					}
+					continue
+				}
 				if s.synthStop.Swap(false) {
 					continue // already published as a logpoint-error stop
 				}
@@ -602,7 +655,7 @@ func (e *GDBEngine) runEvents(s *gdbSession) {
 					if s.runToEntry(line) {
 						continue
 					}
-				} else if s.entryBP != "" && extractField(line, "bkptno") == s.entryBP {
+				} else if s.atEntryBP(line) {
 					_, frame, _ := strings.Cut(line, "frame=")
 					line = `*stopped,signal-name="0",frame=` + frame // as starti reports it
 				}
@@ -612,13 +665,31 @@ func (e *GDBEngine) runEvents(s *gdbSession) {
 	}
 }
 
+// atEntryBP reports whether line is the stop runToEntry asked for. A machine is
+// known by the address too, and only once: GDB names a breakpoint of the user's
+// there instead, and the program can come back.
+func (s *gdbSession) atEntryBP(line string) bool {
+	if s.machineStart != 0 {
+		at, _ := parseHexUint64(extractField(line, "addr"))
+		if at != s.machineStart {
+			return false
+		}
+		s.machineStart = 0
+		return true
+	}
+	return s.machineDir == "" && s.entryBP != "" && extractField(line, "bkptno") == s.entryBP
+}
+
 // runToEntry resumes a program that stoppedLine reports in the dynamic loader,
 // to stop at its entry point. It reports false when the program is there
 // already, as a static one is, or cannot be sent there.
 func (s *gdbSession) runToEntry(stoppedLine string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
-	entry, err := readAuxvEntry(s.ensureInferiorPID(ctx))
+	entry, err := s.machineStart, error(nil)
+	if s.machineDir == "" {
+		entry, err = readAuxvEntry(s.ensureInferiorPID(ctx))
+	}
 	if err == nil {
 		if at, _ := parseHexUint64(extractField(stoppedLine, "addr")); at == entry {
 			return false
@@ -772,19 +843,23 @@ func (e *GDBEngine) teardown(s *gdbSession) {
 	s.deadOnce.Do(func() { close(s.dead) })
 	s.killMu.Lock()
 	killProcessGroup(s.cmd) // the unreaped zombie still holds the pid, so this cannot hit a reused one
-	killProcessGroup(s.rr)
+	if !s.serverReaped {
+		killProcessGroup(s.server)
+	}
 	s.reaping = true
 	s.killMu.Unlock()
 	_ = s.stdin.Close()
 	_ = s.cmd.Wait()
-	_ = s.launcher.Close() // an error for a replay, which has none
+	_ = s.launcher.Close() // an error for a replay or a machine, which have none
 	_ = s.stdout.Close()
-	if s.rr != nil {
-		_ = s.rr.Wait()
-		for _, f := range s.rrPipes {
+	if s.server != nil {
+		if !s.serverReaped {
+			_ = s.server.Wait()
+		}
+		for _, f := range s.serverPipes {
 			_ = f.Close()
 		}
-		s.rrIO.Wait()
+		s.serverIO.Wait()
 	}
 	e.clearSession(s)
 
@@ -2274,6 +2349,9 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 	}
 	if s.replay {
 		snap.StopReason, snap.Signal = replayStopReason(stoppedLine)
+	}
+	if s.shutDown.Load() {
+		snap.StopReason, snap.Signal = "cpu-reset", ""
 	}
 	if n, err := strconv.Atoi(extractField(stoppedLine, "line")); err == nil {
 		snap.Line = n

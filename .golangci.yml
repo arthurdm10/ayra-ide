@@ -5,6 +5,7 @@ run:
   build-tags:
     - novulkan
     - windowbench
+    - qemu
 
 linters:
   default: standard

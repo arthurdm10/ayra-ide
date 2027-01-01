@@ -323,7 +323,7 @@ type Snapshot struct {
 	Branch          *BranchInfo   // non-nil when stopped on a conditional jump
 	Syscall         *SyscallEvent // non-nil on syscall-entry / syscall-return stops
 	Crash           *CrashInfo    // non-nil on fatal signals (SIGSEGV/SIGFPE/SIGILL/SIGBUS/SIGABRT)
-	StopReason      string        // "entry" for the initial stop, "replay-end" at the end of an rr recording, "record-stopped" where Rec had to stop the program, otherwise GDB's reason
+	StopReason      string        // "entry" for the initial stop, "replay-end" at the end of an rr recording, "cpu-reset" where a machine reset after a triple fault, "record-stopped" where Rec had to stop the program, otherwise GDB's reason
 	Signal          string        // e.g. "SIGINT" when reason is signal-received; "" otherwise
 	CurrentInsn     string        // disassembled instruction text at RIP
 	PreviousInsn    string        // instruction executed prior to this stop (when available)
@@ -440,6 +440,13 @@ type LaunchSpec struct {
 	// starting BinaryPath, which then only supplies symbols. Args, WorkDir,
 	// StdinPath and RecordMaxInsns are ignored: the recording holds the run.
 	ReplayTrace string
+	// Machine boots BinaryPath, or the disk image built with it, in QEMU and
+	// attaches over the GDB remote protocol. The session starts where the machine
+	// starts the program. TTY is then the first serial port, and a machine without
+	// one sends it as EventOutput. Args, WorkDir, StdinPath, StopAtMain and
+	// RecordMaxInsns are ignored. It cannot be combined with ReplayTrace. The
+	// folder of BinaryPath must be private: the engine puts a socket there.
+	Machine *MachineSpec
 	// InsnStart reports whether a file address starts an instruction. The engine
 	// asks it when GDB finds no function there, as in a stripped binary; nil
 	// refuses such addresses, except the ELF entry point. It may be called from
