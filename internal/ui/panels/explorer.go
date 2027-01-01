@@ -93,6 +93,8 @@ type ExplorerPanel struct {
 	// openedSource is set when the user opened or created a source file, until the
 	// shell has shown it.
 	openedSource bool
+	// wanted is set when a tab is to be seen, until the shell has opened the sidebar.
+	wanted bool
 	// closedPrompt is set when a prompt closes, until the shell has moved the focus
 	// it held to the editor.
 	closedPrompt bool
@@ -268,10 +270,14 @@ func saveRequest(title, root, rel string) filedialog.Request {
 	return req
 }
 
-// showFiles brings the Files tab forward, where a new folder shows.
-func (e *ExplorerPanel) showFiles() {
-	e.activeTab = explorerTabFiles
+// show brings tab forward, and asks the shell for the sidebar if it is closed.
+func (e *ExplorerPanel) show(tab explorerTab) {
+	e.activeTab = tab
+	e.wanted = true
 }
+
+// showFiles brings the Files tab forward, where a new folder shows.
+func (e *ExplorerPanel) showFiles() { e.show(explorerTabFiles) }
 
 // OpenRenameSymbolPrompt opens the Rename Symbol dialog prefilled with
 // the label at rune offset off of document docID. Submitting renames it across
@@ -289,7 +295,7 @@ func (e *ExplorerPanel) OpenRenameSymbolPrompt(docID string, off int, name strin
 // workspace search input, optionally seeding query.
 func (e *ExplorerPanel) OpenSearch(seed string) {
 	e.ensureInit()
-	e.activeTab = explorerTabSearch
+	e.show(explorerTabSearch)
 	e.focusSearch = true
 	if seed != "" {
 		e.searchInput.SetText(seed)
@@ -337,15 +343,7 @@ func (e *ExplorerPanel) Layout(
 	}
 	e.ensureInit()
 
-	if snap.WorkspaceRoot != e.lastRoot {
-		clear(e.collapsed)
-		e.ClosePrompt()
-		e.menu.Close()
-		e.CancelDrag()
-		e.lastRoot = snap.WorkspaceRoot
-	}
-
-	e.drainAsyncPicker()
+	e.sync(snap)
 	if e.btnTabFiles.Clicked(gtx) {
 		e.activeTab = explorerTabFiles
 	}
@@ -524,6 +522,20 @@ func (e *ExplorerPanel) setInputText(txt string) {
 	e.input.SetCaret(n, n)
 }
 
+// sync follows a change of the folder, then takes the result of background work.
+// The shell calls it while the sidebar is closed, when Layout does not run.
+func (e *ExplorerPanel) sync(snap app.StateSnapshot) {
+	e.ensureInit()
+	if snap.WorkspaceRoot != e.lastRoot {
+		clear(e.collapsed)
+		e.ClosePrompt()
+		e.menu.Close()
+		e.CancelDrag()
+		e.lastRoot = snap.WorkspaceRoot
+	}
+	e.drainAsyncPicker()
+}
+
 func (e *ExplorerPanel) drainAsyncPicker() {
 	e.asyncMu.Lock()
 	res := e.asyncResult
@@ -535,7 +547,7 @@ func (e *ExplorerPanel) drainAsyncPicker() {
 	}
 	if res.err != nil {
 		if !e.promptOpen() {
-			e.activeTab = explorerTabFiles // draws the error
+			e.showFiles() // draws the error
 		}
 		e.inlineErr = res.err.Error()
 		return
@@ -623,7 +635,7 @@ func (e *ExplorerPanel) createFile(ctrl *app.Controller, root string) {
 // or explains inline, when from is "", that a workspace file must be open.
 func (e *ExplorerPanel) RequestRename(ctrl *app.Controller, root, from string) {
 	if from == "" {
-		e.activeTab = explorerTabFiles
+		e.showFiles()
 		e.inlineErr = "Open a workspace file to rename."
 		return
 	}
@@ -643,7 +655,7 @@ func (e *ExplorerPanel) RequestRename(ctrl *app.Controller, root, from string) {
 // be open first.
 func (e *ExplorerPanel) Refresh(ctrl *app.Controller, snap app.StateSnapshot) {
 	if snap.WorkspaceRoot == "" {
-		e.activeTab = explorerTabFiles
+		e.showFiles()
 		e.inlineErr = "Open a folder first to refresh."
 		return
 	}

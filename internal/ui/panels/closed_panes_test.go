@@ -1,0 +1,50 @@
+package panels
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/arthurdm10/ayra-ide/internal/app"
+	"github.com/arthurdm10/ayra-ide/internal/filedialog"
+)
+
+// What a file dialog gave must show although the explorer is not drawn.
+func TestFileDialogsWithClosedSidebar(t *testing.T) {
+	ts := newTestShell(t, nil)
+	s, dir := ts.shell, t.TempDir()
+	path := filepath.Join(dir, "other.s")
+	require.NoError(t, os.WriteFile(path, []byte("nop\n"), 0o600))
+	s.explorer.dialog = func(context.Context, filedialog.Request) (string, error) { return path, nil }
+	s.sidebarHidden = true
+	s.disasmFront = true
+	s.explorer.OpenFile(ts.ctrl, dir)
+	waitUntilTrue(t, "the source to show", func() bool { ts.frame(); return !s.disasmFront })
+	assert.True(t, s.sidebarHidden, "opening a file opened the sidebar")
+
+	path = filepath.Join(dir, "missing", "saved.s")
+	snap := ts.ctrl.Snapshot()
+	s.explorer.SaveAs(ts.ctrl, snap.WorkspaceRoot, snap.ActiveTabID, "saved.s")
+	waitUntilTrue(t, "the failed save to show", func() bool { ts.frame(); return !s.sidebarHidden })
+	assert.NotEmpty(t, s.explorer.inlineErr)
+}
+
+func TestCommandsOpenTheSidebarTheyShowIn(t *testing.T) {
+	for id, tab := range map[app.CommandID]explorerTab{
+		app.CmdWorkspaceSearch:  explorerTabSearch,
+		app.CmdTutorialOpen:     explorerTabLearn,
+		app.CmdRefreshWorkspace: explorerTabFiles, // says that no folder is open
+	} {
+		t.Run(string(id), func(t *testing.T) {
+			ts := newTestShell(t, nil)
+			ts.shell.sidebarHidden = true
+			ts.command(id)
+			assert.False(t, ts.shell.sidebarHidden)
+			assert.Equal(t, tab, ts.shell.explorer.activeTab)
+		})
+	}
+}

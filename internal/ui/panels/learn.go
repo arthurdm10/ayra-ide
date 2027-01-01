@@ -137,7 +137,7 @@ func (lp *LearnPanel) showPage(page learnPage) {
 
 // OpenLearn switches the Explorer sidebar to the Learn tab.
 func (e *ExplorerPanel) OpenLearn() {
-	e.activeTab = explorerTabLearn
+	e.show(explorerTabLearn)
 }
 
 // confirm reports whether this press of action a is the second one on the same

@@ -1917,6 +1917,19 @@ func (f *splitFit) fit(sp *components.SplitPane, ratio float32) {
 	}
 }
 
+// afterExplorer does what the explorer asked for when it opened a file or closed
+// a dialog, which it also does while the sidebar is closed.
+func (s *Shell) afterExplorer() {
+	if s.explorer.openedSource {
+		s.explorer.openedSource = false
+		s.showSource()
+	}
+	if s.explorer.closedPrompt {
+		s.explorer.closedPrompt = false
+		s.focusEditor = true
+	}
+}
+
 func (s *Shell) layoutWorkspace(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
 	s.syncLearnLayout(snap)
 	// The inspector opens when it gets something to show, and can be closed again.
@@ -1968,6 +1981,14 @@ func (s *Shell) layoutWorkspace(gtx layout.Context, snap app.StateSnapshot) layo
 		return dims
 	}
 	if s.sidebarHidden {
+		s.explorer.sync(snap) // its Layout does not run
+	}
+	if s.explorer.wanted {
+		s.explorer.wanted = false
+		s.sidebarHidden = false
+	}
+	if s.sidebarHidden {
+		s.afterExplorer()
 		return right(gtx)
 	}
 	if width := float32(gtx.Constraints.Max.X); width > 0 {
@@ -1978,18 +1999,11 @@ func (s *Shell) layoutWorkspace(gtx layout.Context, snap app.StateSnapshot) layo
 		func(gtx layout.Context) layout.Dimensions {
 			return s.panelFrame(gtx, panelExplorer, s.explorer.activeList(), func(gtx layout.Context) layout.Dimensions {
 				dims := s.explorer.Layout(gtx, s.ctrl, s.th, snap)
-				if s.explorer.openedSource {
-					s.explorer.openedSource = false
-					s.showSource()
-				}
 				if s.explorer.closedMenu {
 					s.explorer.closedMenu = false
 					s.focusPanel(gtx, panelExplorer)
 				}
-				if s.explorer.closedPrompt {
-					s.explorer.closedPrompt = false
-					s.focusEditor = true
-				}
+				s.afterExplorer()
 				return dims
 			})
 		},
