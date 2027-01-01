@@ -314,6 +314,7 @@ type Shell struct {
 	btnBinaryFwd    widget.Clickable
 	btnCloseBinary  widget.Clickable
 	btnOpenBinary   widget.Clickable
+	binaryDock      binaryDock
 
 	// consoleInput is the Console's stdin row for the running program.
 	consoleInput widget.Editor
@@ -445,6 +446,8 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 	s.gotoInput.SingleLine = true
 	s.gotoInput.Submit = true
 	s.binaryList.Axis = layout.Vertical
+	s.binaryDock.list.Axis = layout.Vertical
+	s.binaryDock.filter.SingleLine = true
 	s.consoleInput.Submit = true
 	s.regEditInput.SingleLine = true
 	s.regEditInput.Submit = true
@@ -510,6 +513,7 @@ func (s *Shell) bindPaste(ed *gvcode.Editor) {
 // native folder picker goroutine spawned by the Explorer panel.
 func (s *Shell) Close() {
 	s.rowFilter.close()
+	s.binaryDock.rowFilter.close()
 	if s.explorer != nil {
 		s.explorer.Close()
 	}
@@ -1356,19 +1360,30 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 			}
 		})
 	case app.CmdFocusNextPanel:
-		s.focusPanel(gtx, cyclePanel(s.focusedPanel(gtx), 1))
+		next := cyclePanel(s.focusedPanel(gtx), 1)
+		if s.binaryContextActive(snap) && next == panelInspector {
+			next = cyclePanel(next, 1)
+		}
+		s.focusPanel(gtx, next)
 		return false
 	case app.CmdFocusPrevPanel:
-		s.focusPanel(gtx, cyclePanel(s.focusedPanel(gtx), -1))
+		prev := cyclePanel(s.focusedPanel(gtx), -1)
+		if s.binaryContextActive(snap) && prev == panelInspector {
+			prev = cyclePanel(prev, -1)
+		}
+		s.focusPanel(gtx, prev)
 		return false
 	case app.CmdFocusRegisters:
+		s.binaryDock.showCPU = true
 		s.focusPanel(gtx, panelRegisters)
 		return false
 	case app.CmdFocusStack:
+		s.binaryDock.showCPU = true
 		s.activeInspectorTab = inspectorTabStack
 		s.focusPanel(gtx, panelInspector)
 		return false
 	case app.CmdFocusMemory:
+		s.binaryDock.showCPU = true
 		s.activeInspectorTab = inspectorTabMemory
 		s.focusPanel(gtx, panelInspector)
 		return false
@@ -1380,23 +1395,28 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		s.moveDisasm(gtx, !s.disasmMain)
 		return false
 	case app.CmdFocusSIMD:
+		s.binaryDock.showCPU = true
 		s.activeInspectorTab = inspectorTabSIMD
 		s.focusPanel(gtx, panelInspector)
 		return false
 	case app.CmdFocusWatchpoints:
+		s.binaryDock.showCPU = true
 		s.activeInspectorTab = inspectorTabWatch
 		s.watchList.ScrollTo(watchpointFormRow(snap))
 		s.focusPanel(gtx, panelInspector)
 		return false
 	case app.CmdFocusHistory:
+		s.binaryDock.showCPU = true
 		s.activeInspectorTab = inspectorTabHistory
 		s.focusPanel(gtx, panelInspector)
 		return false
 	case app.CmdFocusTrace:
+		s.binaryDock.showCPU = true
 		s.activeInspectorTab = inspectorTabTrace
 		s.focusPanel(gtx, panelInspector)
 		return false
 	case app.CmdFocusVMMap:
+		s.binaryDock.showCPU = true
 		s.activeInspectorTab = inspectorTabVMMap
 		s.focusPanel(gtx, panelInspector)
 		return false
@@ -1658,6 +1678,10 @@ func (s *Shell) handleClicks(gtx layout.Context) bool {
 	}
 	if s.btnTabWatch.Clicked(gtx) {
 		s.activeInspectorTab = inspectorTabWatch
+	}
+	if s.binaryDock.btnToggleMode.Clicked(gtx) {
+		s.binaryDock.showCPU = !s.binaryDock.showCPU
+		gtx.Execute(op.InvalidateCmd{})
 	}
 	if s.btnWatchW1.Clicked(gtx) {
 		s.watchWidth = 1

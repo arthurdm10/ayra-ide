@@ -218,16 +218,23 @@ func (s *Shell) layoutViewTabs(gtx layout.Context, a app.Analysis) layout.Dimens
 	if a.Listing == nil {
 		return layout.Dimensions{}
 	}
-	p := s.th.Palette
 	return layout.Inset{Bottom: unit.Dp(3), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		// Scrolls, as the inspector's strip does, when the tabs do not fit.
-		return s.viewTabList.Layout(gtx, int(viewCount), func(gtx layout.Context, i int) layout.Dimensions {
-			v := binaryView(i)
-			return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				// Filled against outlined: the choice does not rest on hue.
-				selected := v == s.binaryView
-				return components.CompactButton(gtx, s.th, config.SectionEditor, &s.viewTabs[v], viewNames[v], p.Accent, selected)
-			})
+		return s.layoutViewTabsInline(gtx, a)
+	})
+}
+
+func (s *Shell) layoutViewTabsInline(gtx layout.Context, a app.Analysis) layout.Dimensions {
+	if a.Listing == nil {
+		return layout.Dimensions{}
+	}
+	p := s.th.Palette
+	// Scrolls, as the inspector's strip does, when the tabs do not fit.
+	return s.viewTabList.Layout(gtx, int(viewCount), func(gtx layout.Context, i int) layout.Dimensions {
+		v := binaryView(i)
+		return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			// Filled against outlined: the choice does not rest on hue.
+			selected := v == s.binaryView
+			return components.CompactButton(gtx, s.th, config.SectionEditor, &s.viewTabs[v], viewNames[v], p.Accent, selected)
 		})
 	})
 }
@@ -467,6 +474,325 @@ func (s *Shell) layoutBinaryRow(gtx layout.Context, a app.Analysis, view binaryV
 			kind = "data"
 		}
 		addr, text, side = fmt.Sprintf("0x%-10x ", sym.Addr), sym.Name, kind+" "+sym.Section
+	default:
+		addr, text, side = fmt.Sprintf("%-13s", ""), info.Imports[i-len(info.Symbols)], "import"
+	}
+
+	cell := func(txt string, fg color.NRGBA) layout.Widget {
+		return func(gtx layout.Context) layout.Dimensions {
+			l := s.th.Label(config.SectionEditor, font.Normal, txt)
+			l.Color = fg
+			l.MaxLines = 1
+			return l.Layout(gtx)
+		}
+	}
+	dims := r.click.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		semantic.DescriptionOp("Go to " + text).Add(gtx.Ops)
+		gtx = fullWidth(gtx)
+		return layout.Inset{Top: unit.Dp(2), Bottom: unit.Dp(2), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+				layout.Rigid(cell(addr, p.LineNum)),
+				layout.Flexed(0.7, cell(text, p.Text)),
+				layout.Flexed(0.3, cell(side, p.TextMuted)),
+			)
+		})
+	})
+	if gtx.Focused(&r.click) {
+		strokeInsetRect(gtx.Ops, dims.Size, max(gtx.Dp(s.th.FocusRingWidth), 1), p.FocusRing)
+	}
+	return dims
+}
+
+type binaryDockTab uint8
+
+const (
+	binaryDockOverview binaryDockTab = iota
+	binaryDockSymbols
+	binaryDockXrefs
+)
+
+// binaryDock holds the state of the adaptive right-hand Binary Context panel
+// shown while browsing a static binary in the main panel without an active
+// debug session. Its filter, list, and row pool are kept separate from the main
+// binary views so both can be rendered in the same frame.
+type binaryDock struct {
+	showCPU       bool
+	tab           binaryDockTab
+	btnOverview   widget.Clickable
+	btnSymbols    widget.Clickable
+	btnXrefs      widget.Clickable
+	btnToggleMode widget.Clickable
+	list          widget.List
+	filter        widget.Editor
+	rowFilter     binaryRowFilter
+	rows          []staticRow
+	shownRows     []int
+	key           binaryKey
+	lines         []string
+	msg           string
+}
+
+func (s *Shell) binaryContextAvailable(snap app.StateSnapshot) bool {
+	return s.disasmFront &&
+		snap.DebugState == app.DebugIdle &&
+		staticDisasmShown(snap) &&
+		snap.Analysis.Info != nil &&
+		snap.Analysis.Listing != nil
+}
+
+func (s *Shell) binaryContextActive(snap app.StateSnapshot) bool {
+	return s.binaryContextAvailable(snap) && !s.binaryDock.showCPU
+}
+
+func (s *Shell) dockRowFor(j int) *staticRow { return pooledRow(&s.binaryDock.rows, j) }
+
+func (s *Shell) layoutBinaryContextDock(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
+	p := s.th.Palette
+	a := snap.Analysis
+	info := a.Info
+	d := &s.binaryDock
+
+	if d.btnOverview.Clicked(gtx) {
+		d.tab = binaryDockOverview
+		d.list.ScrollTo(0)
+		d.msg = ""
+		gtx.Execute(op.InvalidateCmd{})
+	}
+	if d.btnSymbols.Clicked(gtx) {
+		d.tab = binaryDockSymbols
+		d.list.ScrollTo(0)
+		d.msg = ""
+		gtx.Execute(op.InvalidateCmd{})
+	}
+	if d.btnXrefs.Clicked(gtx) {
+		d.tab = binaryDockXrefs
+		d.list.ScrollTo(0)
+		d.msg = ""
+		gtx.Execute(op.InvalidateCmd{})
+	}
+
+	view := viewOverview
+	switch d.tab {
+	case binaryDockSymbols:
+		view = viewSymbols
+	case binaryDockXrefs:
+		view = viewRefs
+	}
+
+	// Drain clicks before updating the cached filter or rows for this frame.
+	for _, j := range d.shownRows {
+		r := s.dockRowFor(j)
+		i := r.item
+		if !r.click.Clicked(gtx) || d.key.view != view {
+			continue
+		}
+		if view == viewRefs && d.key.seq != a.Seq {
+			continue
+		}
+		if view == viewSymbols && (d.rowFilter.shown == nil || d.rowFilter.shown.key.info != info) {
+			continue
+		}
+		var err error
+		switch {
+		case view == viewRefs:
+			err = s.ctrl.GotoInsn(i)
+		case i < len(info.Symbols):
+			err = s.ctrl.GotoSymbol(info.Symbols[i])
+		default:
+			err = s.ctrl.GotoImport(info.Imports[i-len(info.Symbols)])
+		}
+		d.msg = ""
+		if err != nil {
+			d.msg = err.Error()
+		} else {
+			tag := s.disasmTag()
+			if s.cfg.active {
+				tag = &s.cfg.tag
+			}
+			gtx.Execute(key.FocusCmd{Tag: tag})
+		}
+		gtx.Execute(op.InvalidateCmd{})
+	}
+	d.shownRows = d.shownRows[:0]
+
+	k := binaryKey{view: view, seq: a.Seq}
+	if view == viewSymbols {
+		k.query = d.filter.Text()
+	}
+	if k != d.key {
+		d.key, d.msg = k, ""
+		d.lines = nil
+		if view == viewOverview {
+			d.lines = overviewLines(info)
+		}
+	}
+	if view == viewSymbols {
+		d.rowFilter.sync(filterKey{viewSymbols, info, k.query}, s.ctrl.Redraw)
+	}
+
+	return s.panelFrame(gtx, panelRegisters, &d.list, func(gtx layout.Context) layout.Dimensions {
+		components.FillRect(gtx, p.PanelBg)
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Background{}.Layout(gtx,
+					func(gtx layout.Context) layout.Dimensions { return fillMinRect(gtx, p.HeaderBg) },
+					func(gtx layout.Context) layout.Dimensions {
+						gtx = fullWidth(gtx)
+						return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(10), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+									l := s.th.Label(config.SectionRegisters, font.Bold, "BINARY CONTEXT")
+									l.Color = p.TextMuted
+									l.MaxLines = 1
+									return l.Layout(gtx)
+								}),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return components.CompactButton(gtx, s.th, config.SectionRegisters, &d.btnToggleMode, "CPU Inspector", p.Text, false)
+								}),
+							)
+						})
+					},
+				)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return components.HDivider(gtx, p.Border)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Background{}.Layout(gtx,
+					func(gtx layout.Context) layout.Dimensions { return fillMinRect(gtx, p.HeaderBg) },
+					func(gtx layout.Context) layout.Dimensions {
+						gtx = fullWidth(gtx)
+						return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return components.Flow(gtx, 4,
+								func(gtx layout.Context) layout.Dimensions {
+									return components.CompactButton(gtx, s.th, config.SectionStack, &d.btnOverview, "Overview", p.Accent, d.tab == binaryDockOverview)
+								},
+								func(gtx layout.Context) layout.Dimensions {
+									return components.CompactButton(gtx, s.th, config.SectionStack, &d.btnSymbols, "Symbols", p.Accent, d.tab == binaryDockSymbols)
+								},
+								func(gtx layout.Context) layout.Dimensions {
+									return components.CompactButton(gtx, s.th, config.SectionStack, &d.btnXrefs, "XREFs", p.Accent, d.tab == binaryDockXrefs)
+								},
+							)
+						})
+					},
+				)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return components.HDivider(gtx, p.Border)
+			}),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				return s.layoutBinaryContextBody(gtx, a, view)
+			}),
+		)
+	})
+}
+
+func (s *Shell) layoutBinaryContextBody(gtx layout.Context, a app.Analysis, view binaryView) layout.Dimensions {
+	p := s.th.Palette
+	d := &s.binaryDock
+	if view == viewOverview {
+		return material.List(s.th.Material, &d.list).Layout(gtx, len(d.lines), func(gtx layout.Context, i int) layout.Dimensions {
+			return layout.Inset{Top: unit.Dp(2), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return s.th.Label(config.SectionEditor, font.Normal, d.lines[i]).Layout(gtx)
+			})
+		})
+	}
+
+	note := func(txt string, danger bool) layout.FlexChild {
+		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if txt == "" {
+				return layout.Dimensions{}
+			}
+			return layout.Inset{Top: unit.Dp(2), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				l := s.th.Label(config.SectionEditor, font.Normal, txt)
+				l.Color = p.TextMuted
+				if danger {
+					l.Color = p.Danger
+				}
+				return l.Layout(gtx)
+			})
+		})
+	}
+
+	var items []int
+	info := a.Info
+	count := "Filtering…"
+	var refs []toolchain.Xref
+	n := 0
+	if view == viewSymbols {
+		if found := d.rowFilter.shown; found != nil && found.key.view == viewSymbols {
+			items, info = found.items, found.key.info
+			count = fmt.Sprintf("%d shown", len(items))
+		}
+		n = len(items)
+	} else {
+		count = "Select an instruction in the listing or graph to see cross-references."
+		if sel := a.Selected; sel >= 0 && sel < len(a.Listing.Insns) {
+			in := &a.Listing.Insns[sel]
+			refs = a.Listing.XrefsTo(in.Addr, in.Section)
+			noun := "references"
+			if len(refs) == 1 {
+				noun = "reference"
+			}
+			count = fmt.Sprintf("%d %s to 0x%x", len(refs), noun, in.Addr)
+			if a.Partial {
+				count += " · partial listing"
+			}
+		}
+		n = len(refs)
+	}
+
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if view != viewSymbols {
+				return layout.Dimensions{}
+			}
+			return layout.Inset{Top: unit.Dp(4), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return components.TextField(gtx, s.th, config.SectionEditor, &d.filter, "Filter")
+			})
+		}),
+		note(count, false),
+		note(d.msg, true),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return material.List(s.th.Material, &d.list).Layout(gtx, n, func(gtx layout.Context, j int) layout.Dimensions {
+				var i int
+				kind := ""
+				if view == viewRefs {
+					i, kind = refs[j].From, xrefNames[refs[j].Kind]
+				} else {
+					i = items[j]
+				}
+				return s.layoutBinaryDockRow(gtx, a, info, view, j, i, kind)
+			})
+		}),
+	)
+}
+
+func (s *Shell) layoutBinaryDockRow(gtx layout.Context, a app.Analysis, info *toolchain.ELFInfo, view binaryView, j, i int, kind string) layout.Dimensions {
+	p := s.th.Palette
+	d := &s.binaryDock
+	d.shownRows = append(d.shownRows, j)
+	r := s.dockRowFor(j)
+	if r.item != i {
+		*r = staticRow{index: j, item: i}
+	}
+
+	var addr, text, side string
+	switch {
+	case view == viewRefs:
+		in := &a.Listing.Insns[i]
+		addr, text, side = fmt.Sprintf("0x%-10x ", in.Addr), in.Text, strings.TrimSpace(kind+" "+a.Listing.Sections[in.Section])
+	case i < len(info.Symbols):
+		sym := info.Symbols[i]
+		symKind := "label"
+		if sym.Func {
+			symKind = "func"
+		}
+		if d.rowFilter.shown != nil && d.rowFilter.shown.data[sym.Section] {
+			symKind = "data"
+		}
+		addr, text, side = fmt.Sprintf("0x%-10x ", sym.Addr), sym.Name, symKind+" "+sym.Section
 	default:
 		addr, text, side = fmt.Sprintf("%-13s", ""), info.Imports[i-len(info.Symbols)], "import"
 	}

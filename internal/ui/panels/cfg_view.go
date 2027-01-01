@@ -64,6 +64,11 @@ type cfgView struct {
 
 	bar                               widget.List // the buttons
 	btnCallers, btnOut, btnIn, btnFit widget.Clickable
+	zoomLabel                         string
+	zoomLabelScale                    float32
+	minimapRect                       image.Rectangle
+	minimapInner                      image.Rectangle
+	minimapDrag                       bool
 	pc                                uint64 // file address of the current instruction, when paused
 	paused                            bool   // a binary session is paused inside the file shown
 }
@@ -98,11 +103,17 @@ func (s *Shell) escapeGraph(gtx layout.Context, snap app.StateSnapshot) {
 	s.focusDisasm(gtx, s.disasmTag())
 }
 
-// layoutCFG draws the graph's buttons above its canvas.
-func (s *Shell) layoutCFG(gtx layout.Context, a app.Analysis) layout.Dimensions {
-	p := s.th.Palette
+func (v *cfgView) zoomText() string {
+	s := v.scale()
+	if s != v.zoomLabelScale || v.zoomLabel == "" {
+		v.zoomLabelScale = s
+		v.zoomLabel = fmt.Sprintf("%.0f%%", s*100)
+	}
+	return v.zoomLabel
+}
+
+func (s *Shell) updateCFGButtons(gtx layout.Context, a app.Analysis) {
 	g := a.Graph
-	s.cfg.bar.Axis = layout.Horizontal
 	if g != nil && s.cfg.btnCallers.Clicked(gtx) {
 		// The References view lists what refers to the selection.
 		s.ctrl.SelectInsn(g.Blocks[0].First)
@@ -123,6 +134,57 @@ func (s *Shell) layoutCFG(gtx layout.Context, a app.Analysis) layout.Dimensions 
 		s.cfg.fit = true
 		gtx.Execute(op.InvalidateCmd{})
 	}
+}
+
+func (s *Shell) layoutCFGControls(gtx layout.Context, a app.Analysis, inline bool) layout.Dimensions {
+	p := s.th.Palette
+	s.cfg.bar.Axis = layout.Horizontal
+	hasGraph := a.Graph != nil
+	count := 4 // −, %, +, Fit
+	if hasGraph {
+		count = 5 // + callers
+	}
+	item := func(gtx layout.Context, i int) layout.Dimensions {
+		padRight := unit.Dp(4)
+		if i == count-1 && inline {
+			padRight = 0
+		}
+		return layout.Inset{Right: padRight}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			switch i {
+			case 0:
+				return components.CompactButton(gtx, s.th, config.SectionEditor, &s.cfg.btnOut, "−", p.Accent, false)
+			case 1:
+				l := s.th.Label(config.SectionEditor, font.Normal, s.cfg.zoomText())
+				l.Color = p.TextMuted
+				l.MaxLines = 1
+				return l.Layout(gtx)
+			case 2:
+				return components.CompactButton(gtx, s.th, config.SectionEditor, &s.cfg.btnIn, "+", p.Accent, false)
+			case 3:
+				return components.CompactButton(gtx, s.th, config.SectionEditor, &s.cfg.btnFit, "Fit", p.Accent, false)
+			default:
+				return components.CompactButton(gtx, s.th, config.SectionEditor, &s.cfg.btnCallers, "called from "+plural(a.GraphCallers, "place"), p.Accent, false)
+			}
+		})
+	}
+	if inline {
+		var buf [5]layout.FlexChild
+		children := buf[:0]
+		for i := range count {
+			idx := i
+			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return item(gtx, idx)
+			}))
+		}
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
+	}
+	return s.cfg.bar.Layout(gtx, count, item)
+}
+
+// layoutCFG draws the graph's optional button bar above its canvas.
+func (s *Shell) layoutCFG(gtx layout.Context, a app.Analysis, showBar bool) layout.Dimensions {
+	p := s.th.Palette
+	g := a.Graph
 
 	message := func(txt string, c color.NRGBA) layout.FlexChild {
 		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -136,25 +198,18 @@ func (s *Shell) layoutCFG(gtx layout.Context, a app.Analysis) layout.Dimensions 
 			})
 		})
 	}
-	buttons := []*widget.Clickable{&s.cfg.btnOut, &s.cfg.btnIn, &s.cfg.btnFit}
-	names := []string{"−", "+", "Fit"}
-	if g != nil {
-		buttons = append(buttons, &s.cfg.btnCallers)
-		names = append(names, "called from "+plural(a.GraphCallers, "place"))
-	}
 	loading := ""
 	if a.GraphBusy || (g == nil && a.GraphErr == "") {
 		loading = "Loading…"
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		// One row, as the inspector is short; it scrolls when it does not fit.
+		// Shown when the graph controls did not fit inline on Row 2.
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if !showBar {
+				return layout.Dimensions{}
+			}
 			return layout.Inset{Top: unit.Dp(3), Bottom: unit.Dp(3), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return s.cfg.bar.Layout(gtx, len(buttons), func(gtx layout.Context, i int) layout.Dimensions {
-					return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return components.CompactButton(gtx, s.th, config.SectionEditor, buttons[i], names[i], p.Accent, false)
-					})
-				})
+				return s.layoutCFGControls(gtx, a, false)
 			})
 		}),
 		message(loading, p.TextMuted),
@@ -348,8 +403,22 @@ func cfgStep(g *toolchain.CFG, sel int, up bool) (int, bool) {
 	return next, found
 }
 
-// cfgPointer pans with the wheel and by dragging, and selects the line clicked.
-// Gio turns Shift+wheel into a horizontal scroll itself.
+func (v *cfgView) panToMinimap(g *toolchain.CFG, at f32.Point) {
+	if v.minimapInner.Empty() || g == nil || v.cw <= 0 || v.ch <= 0 {
+		return
+	}
+	totalW := float32(g.W+2*cfgMarginCols) * v.cw
+	totalH := float32(g.H+2*cfgMarginRows) * v.ch
+	fx := (at.X - float32(v.minimapInner.Min.X)) / float32(v.minimapInner.Dx())
+	fy := (at.Y - float32(v.minimapInner.Min.Y)) / float32(v.minimapInner.Dy())
+	fx = min(max(fx, 0), 1)
+	fy = min(max(fy, 0), 1)
+	v.off = f32.Pt(fx*totalW-float32(v.size.X)/2, fy*totalH-float32(v.size.Y)/2)
+	v.clamp(g)
+}
+
+// cfgPointer pans with the wheel and by dragging, handles minimap click/drag,
+// and selects the line clicked. Gio turns Shift+wheel into a horizontal scroll.
 func (s *Shell) cfgPointer(gtx layout.Context, a app.Analysis) {
 	v := &s.cfg
 	const far = 1 << 24
@@ -374,9 +443,19 @@ func (s *Shell) cfgPointer(gtx layout.Context, a app.Analysis) {
 			if e.Buttons != pointer.ButtonPrimary {
 				continue
 			}
-			v.press, v.pressOff, v.pressed, v.dragged = e.Position, v.off, true, false
 			gtx.Execute(key.FocusCmd{Tag: &v.tag})
+			if !v.minimapRect.Empty() && e.Position.Round().In(v.minimapRect) && a.Graph != nil {
+				v.minimapDrag, v.pressed, v.dragged = true, false, false
+				v.panToMinimap(a.Graph, e.Position)
+				gtx.Execute(pointer.GrabCmd{Tag: &v.tag, ID: e.PointerID})
+				break
+			}
+			v.press, v.pressOff, v.pressed, v.dragged, v.minimapDrag = e.Position, v.off, true, false, false
 		case pointer.Drag:
+			if v.minimapDrag && a.Graph != nil {
+				v.panToMinimap(a.Graph, e.Position)
+				break
+			}
 			d := e.Position.Sub(v.press)
 			slop := float32(gtx.Dp(3))
 			if v.pressed && (v.dragged || d.X*d.X+d.Y*d.Y > slop*slop) {
@@ -385,6 +464,10 @@ func (s *Shell) cfgPointer(gtx layout.Context, a app.Analysis) {
 				gtx.Execute(pointer.GrabCmd{Tag: &v.tag, ID: e.PointerID})
 			}
 		case pointer.Release:
+			if v.minimapDrag {
+				v.minimapDrag = false
+				break
+			}
 			if v.pressed && !v.dragged && a.Graph != nil {
 				if insn, ok := v.hit(a.Graph, e.Position); ok {
 					s.ctrl.SelectInsn(insn)
@@ -393,6 +476,7 @@ func (s *Shell) cfgPointer(gtx layout.Context, a app.Analysis) {
 			v.pressed = false
 		case pointer.Cancel:
 			v.pressed = false
+			v.minimapDrag = false
 		}
 		if a.Graph != nil {
 			v.clamp(a.Graph)
@@ -480,6 +564,9 @@ func (s *Shell) layoutCFGCanvas(gtx layout.Context, a app.Analysis) layout.Dimen
 		s.drawCFGBlocks(zoomed, a, g)
 		s.drawCFGWords(zoomed, g)
 		s.drawCFGTitle(gtx, cfgTitle(a))
+		s.drawCFGMinimap(gtx, a, g)
+	} else {
+		v.minimapRect, v.minimapInner = image.Rectangle{}, image.Rectangle{}
 	}
 	if gtx.Focused(&v.tag) {
 		strokeInsetRect(gtx.Ops, size, max(gtx.Dp(s.th.FocusRingWidth), 1), p.FocusRing)
@@ -515,24 +602,80 @@ func fillCFGRect(ops *op.Ops, r image.Rectangle, c color.NRGBA) {
 	paint.FillShape(ops, c, clip.Rect(r).Op())
 }
 
-// drawCFGEdges draws each edge with an arrow where it arrives. Back edges are
-// thicker, so that loops do not rest on their word alone.
+// cfgEdgeStyle maps an edge to its semantic color, width multiplier, and dash
+// pattern so branch, fall-through, and loop edges stay distinguishable without
+// relying on hue alone.
+func cfgEdgeStyle(p config.Palette, e toolchain.CFGEdge) (col color.NRGBA, widthMult int, dashed bool) {
+	switch {
+	case e.Back:
+		return p.Warning, 3, false
+	case e.Kind == toolchain.EdgeTaken:
+		return p.Success, 2, false
+	case e.Kind == toolchain.EdgeNext:
+		return p.TextMuted, 1, true
+	default:
+		return p.TextMuted, 1, false
+	}
+}
+
+// drawCFGDashedSegment paints an axis-aligned dashed segment anchored at r.Min
+// so dashes stay steady during panning, clipped strictly to view.
+func drawCFGDashedSegment(ops *op.Ops, r image.Rectangle, horizontal bool, dash, gap int, c color.NRGBA, view image.Rectangle) {
+	step := dash + gap
+	if step <= 0 {
+		return
+	}
+	if horizontal {
+		visMin, visMax := max(r.Min.X, view.Min.X), min(r.Max.X, view.Max.X)
+		if visMin >= visMax || r.Max.Y <= view.Min.Y || r.Min.Y >= view.Max.Y {
+			return
+		}
+		start := visMin - (visMin-r.Min.X)%step
+		for x := start; x < visMax; x += step {
+			seg := image.Rect(max(x, visMin), r.Min.Y, min(x+dash, visMax), r.Max.Y)
+			if !seg.Empty() {
+				fillCFGRect(ops, seg, c)
+			}
+		}
+		return
+	}
+	visMin, visMax := max(r.Min.Y, view.Min.Y), min(r.Max.Y, view.Max.Y)
+	if visMin >= visMax || r.Max.X <= view.Min.X || r.Min.X >= view.Max.X {
+		return
+	}
+	start := visMin - (visMin-r.Min.Y)%step
+	for y := start; y < visMax; y += step {
+		seg := image.Rect(r.Min.X, max(y, visMin), r.Max.X, min(y+dash, visMax))
+		if !seg.Empty() {
+			fillCFGRect(ops, seg, c)
+		}
+	}
+}
+
+// drawCFGEdges draws each edge with semantic color, stroke weight, dash pattern,
+// and an arrowhead where it arrives.
 func (s *Shell) drawCFGEdges(gtx layout.Context, g *toolchain.CFG) {
 	v := &s.cfg
-	c := s.th.Palette.TextMuted
+	p := s.th.Palette
 	thin := max(gtx.Dp(1), 1)
+	dash := max(gtx.Dp(6), 4)
+	gap := max(gtx.Dp(4), 3)
 	arrow := max(v.ch/3, 2)
+	view := image.Rectangle{Max: v.size}
 	for _, e := range g.Edges {
-		width := thin
-		if e.Back {
-			width = 3 * thin
-		}
+		c, widthMult, dashed := cfgEdgeStyle(p, e)
+		width := widthMult * thin
 		for j := 1; j < len(e.Points); j++ {
 			from, to := e.Points[j-1], e.Points[j]
 			r := image.Rectangle{Min: v.pixel(float32(from.X), float32(from.Y)), Max: v.pixel(float32(to.X), float32(to.Y))}.Canon()
 			r.Min = r.Min.Sub(image.Pt(width/2, width/2))
 			r.Max = r.Max.Add(image.Pt(width-width/2, width-width/2))
-			if v.visible(r) {
+			if !v.visible(r) {
+				continue
+			}
+			if dashed {
+				drawCFGDashedSegment(gtx.Ops, r, from.Y == to.Y, dash, gap, c, view)
+			} else {
 				fillCFGRect(gtx.Ops, r, c)
 			}
 		}
@@ -645,33 +788,45 @@ func (s *Shell) drawCFGBlocks(gtx layout.Context, a app.Analysis, g *toolchain.C
 	}
 }
 
-// drawCFGWords writes what each edge means beside its start, and marks the
-// blocks that no edge reaches. They lie over the edges, on their own ground.
+// drawCFGWords writes opaque bordered semantic pills beside each edge start,
+// and marks the blocks that no edge reaches. They lie over the edges.
 func (s *Shell) drawCFGWords(gtx layout.Context, g *toolchain.CFG) {
 	v := &s.cfg
 	p := s.th.Palette
-	word := func(col, row float32, left bool, txt string) {
+	padX := max(gtx.Dp(3), 2)
+	padY := max(gtx.Dp(1), 1)
+	border := max(gtx.Dp(1), 1)
+	word := func(col, row float32, left bool, txt string, fg color.NRGBA) {
 		width := int(math.Ceil(float64(float32(len(txt)) * v.cw)))
 		at := v.pixel(col, row)
 		if left {
-			at.X -= width
+			at.X -= width + padX
+		} else {
+			at.X += padX
 		}
-		r := image.Rectangle{Min: at, Max: at.Add(image.Pt(width, int(v.ch)))}
-		if !v.visible(r) {
+		pill := image.Rectangle{
+			Min: at.Sub(image.Pt(padX, padY)),
+			Max: at.Add(image.Pt(width+padX, int(v.ch)+padY)),
+		}
+		if !v.visible(pill) {
 			return
 		}
-		fillCFGRect(gtx.Ops, r, p.PanelBg)
-		s.drawCFGText(gtx, at, width+int(v.cw)+1, font.Normal, p.TextMuted, txt)
+		fillCFGRect(gtx.Ops, pill, p.HeaderBg)
+		off := op.Offset(pill.Min).Push(gtx.Ops)
+		strokeInsetRect(gtx.Ops, pill.Size(), border, p.Border)
+		off.Pop()
+		s.drawCFGText(gtx, at, width+int(v.cw)+1, font.Normal, fg, txt)
 	}
 	for i, e := range g.Edges {
 		var txt string
+		var fg color.NRGBA
 		switch {
 		case e.Back:
-			txt = "loop"
+			txt, fg = "loop", p.Warning
 		case e.Kind == toolchain.EdgeTaken:
-			txt = "taken"
+			txt, fg = "taken", p.Success
 		case e.Kind == toolchain.EdgeNext:
-			txt = "next"
+			txt, fg = "next", p.TextMuted
 		default:
 			continue
 		}
@@ -679,11 +834,86 @@ func (s *Shell) drawCFGWords(gtx layout.Context, g *toolchain.CFG) {
 		if v.leftWords[i] {
 			col = float32(e.Points[0].X) - 0.5
 		}
-		word(col, float32(e.Points[0].Y), v.leftWords[i], txt)
+		word(col, float32(e.Points[0].Y), v.leftWords[i], txt, fg)
 	}
 	for i, b := range g.Blocks {
 		if v.detached[i] {
-			word(float32(b.X)+0.5, float32(b.Y-1), false, cfgDetachedMark)
+			word(float32(b.X)+0.5, float32(b.Y-1), false, cfgDetachedMark, p.TextMuted)
 		}
+	}
+}
+
+// drawCFGMinimap renders an interactive corner overview map for graphs with
+// more than 12 blocks when the canvas is large enough to host it cleanly.
+func (s *Shell) drawCFGMinimap(gtx layout.Context, a app.Analysis, g *toolchain.CFG) {
+	v := &s.cfg
+	size := v.size
+	if g == nil || len(g.Blocks) <= 12 || size.X < gtx.Dp(260) || size.Y < gtx.Dp(200) || v.cw <= 0 || v.ch <= 0 {
+		v.minimapRect, v.minimapInner = image.Rectangle{}, image.Rectangle{}
+		return
+	}
+	p := s.th.Palette
+	margin := gtx.Dp(10)
+	pad := max(gtx.Dp(4), 2)
+	border := max(gtx.Dp(1), 1)
+	maxW, maxH := gtx.Dp(140), gtx.Dp(100)
+	minW, minH := gtx.Dp(48), gtx.Dp(36)
+
+	totalW := float32(g.W+2*cfgMarginCols) * v.cw
+	totalH := float32(g.H+2*cfgMarginRows) * v.ch
+	if totalW <= 0 || totalH <= 0 {
+		v.minimapRect, v.minimapInner = image.Rectangle{}, image.Rectangle{}
+		return
+	}
+	sc := min(float32(maxW-2*pad)/totalW, float32(maxH-2*pad)/totalH)
+	innerW := max(int(math.Round(float64(totalW*sc))), minW-2*pad)
+	innerH := max(int(math.Round(float64(totalH*sc))), minH-2*pad)
+	boxW, boxH := innerW+2*pad, innerH+2*pad
+	v.minimapRect = image.Rect(size.X-margin-boxW, size.Y-margin-boxH, size.X-margin, size.Y-margin)
+	v.minimapInner = image.Rect(v.minimapRect.Min.X+pad, v.minimapRect.Min.Y+pad, v.minimapRect.Max.X-pad, v.minimapRect.Max.Y-pad)
+
+	fillCFGRect(gtx.Ops, v.minimapRect, p.HeaderBg)
+	boxOff := op.Offset(v.minimapRect.Min).Push(gtx.Ops)
+	strokeInsetRect(gtx.Ops, v.minimapRect.Size(), border, p.Border)
+	boxOff.Pop()
+
+	sx := float32(v.minimapInner.Dx()) / totalW
+	sy := float32(v.minimapInner.Dy()) / totalH
+	current := -1
+	if v.paused && a.Listing != nil {
+		if i, ok := a.Listing.Find(v.pc, -1); ok && a.Listing.Insns[i].Addr == v.pc {
+			current = i
+		}
+	}
+	originX := float32(v.minimapInner.Min.X)
+	originY := float32(v.minimapInner.Min.Y)
+	for _, b := range g.Blocks {
+		x0 := int(originX + float32(b.X+cfgMarginCols)*v.cw*sx)
+		y0 := int(originY + float32(b.Y+cfgMarginRows)*v.ch*sy)
+		x1 := max(int(originX+float32(b.X+b.W+cfgMarginCols)*v.cw*sx), x0+1)
+		y1 := max(int(originY+float32(b.Y+b.H+cfgMarginRows)*v.ch*sy), y0+1)
+		br := image.Rect(x0, y0, x1, y1).Intersect(v.minimapInner)
+		if br.Empty() {
+			continue
+		}
+		bc := p.TextMuted
+		if current >= b.First && current <= b.Last {
+			bc = p.Warning
+		} else if a.Selected >= b.First && a.Selected <= b.Last {
+			bc = p.Accent
+		}
+		fillCFGRect(gtx.Ops, br, bc)
+	}
+
+	vx0 := max(int(originX+v.off.X*sx), v.minimapInner.Min.X)
+	vy0 := max(int(originY+v.off.Y*sy), v.minimapInner.Min.Y)
+	vx1 := min(max(int(originX+(v.off.X+float32(size.X))*sx), vx0+2), v.minimapInner.Max.X)
+	vy1 := min(max(int(originY+(v.off.Y+float32(size.Y))*sy), vy0+2), v.minimapInner.Max.Y)
+	vr := image.Rect(vx0, vy0, vx1, vy1)
+	if !vr.Empty() {
+		fillCFGRect(gtx.Ops, vr, color.NRGBA{R: p.Accent.R, G: p.Accent.G, B: p.Accent.B, A: 40})
+		vpOff := op.Offset(vr.Min).Push(gtx.Ops)
+		strokeInsetRect(gtx.Ops, vr.Size(), border, p.Accent)
+		vpOff.Pop()
 	}
 }

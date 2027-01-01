@@ -249,12 +249,10 @@ func (s *Shell) layoutTabStrip(gtx layout.Context, snap app.StateSnapshot) (layo
 	return dims, snap
 }
 
-// layoutMainDisasm draws the disassembly in the editor's place, under the tabs.
+// layoutMainDisasm draws the disassembly in the editor's place, with Copy and
+// Dock merged onto the tab strip row.
 func (s *Shell) layoutMainDisasm(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
 	p := s.th.Palette
-	divider := layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return components.HDivider(gtx, p.Border)
-	})
 	button := func(btn *widget.Clickable, label string) layout.FlexChild {
 		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -265,21 +263,33 @@ func (s *Shell) layoutMainDisasm(gtx layout.Context, snap app.StateSnapshot) lay
 	components.FillRect(gtx, p.PanelBg)
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			var dims layout.Dimensions
-			dims, snap = s.layoutTabStrip(gtx, snap)
-			return dims
+			return layout.Background{}.Layout(gtx,
+				func(gtx layout.Context) layout.Dimensions {
+					return fillMinRect(gtx, p.HeaderBg)
+				},
+				func(gtx layout.Context) layout.Dimensions {
+					gtx = fullWidth(gtx)
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							var dims layout.Dimensions
+							dims, snap = s.layoutTabStrip(gtx, snap)
+							return dims
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return layout.Inset{Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+									button(&s.btnDisasmCopy, "Copy"),
+									button(&s.btnDisasmPlace, "Dock"),
+								)
+							})
+						}),
+					)
+				},
+			)
 		}),
-		divider,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(1, flexSpacer),
-					button(&s.btnDisasmCopy, "Copy"),
-					button(&s.btnDisasmPlace, "Dock"),
-				)
-			})
+			return components.HDivider(gtx, p.Border)
 		}),
-		divider,
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			s.layoutDisasm(gtx, snap)
 			return layout.Dimensions{Size: gtx.Constraints.Max}

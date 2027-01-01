@@ -161,11 +161,16 @@ func (s *Shell) layoutStaticDisasm(gtx layout.Context, snap app.StateSnapshot) l
 	s.syncStaticListing(a)
 	s.updateViewTabs(gtx, a)
 	view := s.shownView(a)
+	wideHeader := a.Listing != nil && gtx.Constraints.Max.X >= gtx.Dp(680)
+	inlineGraph := view == viewGraph && a.Listing != nil && gtx.Constraints.Max.X >= gtx.Dp(560)
+	if view == viewGraph {
+		s.updateCFGButtons(gtx, a)
+	}
 	// Built even when another view is shown: it keeps the row clicks current.
 	var body layout.Widget
 	switch {
 	case view == viewGraph:
-		body = func(gtx layout.Context) layout.Dimensions { return s.layoutCFG(gtx, a) }
+		body = func(gtx layout.Context) layout.Dimensions { return s.layoutCFG(gtx, a, !inlineGraph) }
 	case view != viewListing:
 		body = s.binaryViewBody(gtx, a, view)
 	}
@@ -257,16 +262,19 @@ func (s *Shell) layoutStaticDisasm(gtx layout.Context, snap app.StateSnapshot) l
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return s.layoutStaticHeader(gtx, a, info)
+			return s.layoutStaticHeader(gtx, a, info, wideHeader)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return s.layoutBinaryRun(gtx, a, snap.DebugState == app.DebugIdle && !snap.Busy)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if wideHeader {
+				return layout.Dimensions{}
+			}
 			return s.layoutViewTabs(gtx, a)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return s.layoutStaticNav(gtx, a)
+			return s.layoutStaticNav(gtx, a, inlineGraph)
 		}),
 		message(loading, false),
 		message(a.Err, true),
@@ -311,8 +319,9 @@ func (s *Shell) layoutStaticDisasm(gtx layout.Context, snap app.StateSnapshot) l
 	)
 }
 
-// layoutStaticNav draws the go-to field, its error and the history buttons.
-func (s *Shell) layoutStaticNav(gtx layout.Context, a app.Analysis) layout.Dimensions {
+// layoutStaticNav draws the go-to field, its error, the history buttons, and
+// (on wide panes in Graph view) the inline zoom/fit/callers controls.
+func (s *Shell) layoutStaticNav(gtx layout.Context, a app.Analysis, inlineGraph bool) layout.Dimensions {
 	for {
 		ev, ok := s.gotoInput.Update(gtx)
 		if !ok {
@@ -360,6 +369,23 @@ func (s *Shell) layoutStaticNav(gtx layout.Context, a app.Analysis) layout.Dimen
 			}),
 			button(a.CanBack, &s.btnBinaryBack, "Back"),
 			button(a.CanForward, &s.btnBinaryFwd, "Forward"),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if !inlineGraph {
+					return layout.Dimensions{}
+				}
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							dg := gtx
+							dg.Constraints.Max.Y = gtx.Dp(18)
+							return components.VDivider(dg, p.Border)
+						})
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return s.layoutCFGControls(gtx, a, true)
+					}),
+				)
+			}),
 		)
 	})
 }
@@ -410,8 +436,9 @@ func (s *Shell) layoutBinaryRun(gtx layout.Context, a app.Analysis, idle bool) l
 	})
 }
 
-// layoutStaticHeader draws the file's name and its buttons.
-func (s *Shell) layoutStaticHeader(gtx layout.Context, a app.Analysis, info string) layout.Dimensions {
+// layoutStaticHeader draws the file's name, metadata, actions, and (on wide
+// panes) the view tabs inline on one row.
+func (s *Shell) layoutStaticHeader(gtx layout.Context, a app.Analysis, info string, inlineViews bool) layout.Dimensions {
 	p := s.th.Palette
 	text := func(weight font.Weight, txt string, muted bool) layout.Widget {
 		return func(gtx layout.Context) layout.Dimensions {
@@ -423,7 +450,43 @@ func (s *Shell) layoutStaticHeader(gtx layout.Context, a app.Analysis, info stri
 			return l.Layout(gtx)
 		}
 	}
+	flavorBtn := layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		if a.Listing == nil {
+			return layout.Dimensions{}
+		}
+		label := "Flavor: AT&T"
+		if a.Listing.Syntax == "intel" {
+			label = "Flavor: Intel"
+		}
+		return components.CompactButton(gtx, s.th, config.SectionEditor, &s.btnDisasmSyntax, label, p.Accent, false)
+	})
+	openCloseBtn := layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Left: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			if !a.Opened {
+				return s.layoutOpenBinaryButton(gtx)
+			}
+			return components.CompactIconButton(gtx, s.th, config.SectionEditor, &s.btnCloseBinary, components.IconClose, "Close binary", p.TextMuted, false)
+		})
+	})
 	return layout.Inset{Top: unit.Dp(3), Bottom: unit.Dp(3), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		if inlineViews {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(text(font.Bold, a.Name, false)),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if info == "" {
+						return layout.Dimensions{}
+					}
+					return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(8)}.Layout(gtx, text(font.Normal, info, true))
+				}),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return s.layoutViewTabsInline(gtx, a)
+					})
+				}),
+				flavorBtn,
+				openCloseBtn,
+			)
+		}
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -431,24 +494,8 @@ func (s *Shell) layoutStaticHeader(gtx layout.Context, a app.Analysis, info stri
 					layout.Rigid(text(font.Normal, info, true)),
 				)
 			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if a.Listing == nil {
-					return layout.Dimensions{}
-				}
-				label := "Flavor: AT&T"
-				if a.Listing.Syntax == "intel" {
-					label = "Flavor: Intel"
-				}
-				return components.CompactButton(gtx, s.th, config.SectionEditor, &s.btnDisasmSyntax, label, p.Accent, false)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					if !a.Opened {
-						return s.layoutOpenBinaryButton(gtx)
-					}
-					return components.CompactIconButton(gtx, s.th, config.SectionEditor, &s.btnCloseBinary, components.IconClose, "Close binary", p.TextMuted, false)
-				})
-			}),
+			flavorBtn,
+			openCloseBtn,
 		)
 	})
 }

@@ -495,3 +495,78 @@ func TestCFGViewPagingKeys(t *testing.T) {
 	assert.InDelta(t, min(width-shell.cfg.cw, right), press(key.NameRightArrow).X, 0.01, "Right")
 	assert.InDelta(t, 0, press(key.NameLeftArrow).X, 0.01, "Left")
 }
+
+func TestCFGEdgeStyleSemanticAndCVD(t *testing.T) {
+	for _, themeID := range config.ListThemes("") {
+		p, ok := config.BuiltinPalette(themeID)
+		require.True(t, ok, themeID)
+
+		takenCol, takenW, takenDash := cfgEdgeStyle(p, toolchain.CFGEdge{Kind: toolchain.EdgeTaken})
+		nextCol, nextW, nextDash := cfgEdgeStyle(p, toolchain.CFGEdge{Kind: toolchain.EdgeNext})
+		loopCol, loopW, loopDash := cfgEdgeStyle(p, toolchain.CFGEdge{Kind: toolchain.EdgeTaken, Back: true})
+		jmpCol, jmpW, jmpDash := cfgEdgeStyle(p, toolchain.CFGEdge{Kind: toolchain.EdgeJump})
+
+		assert.Equal(t, p.Success, takenCol, themeID)
+		assert.Equal(t, 2, takenW, themeID)
+		assert.False(t, takenDash, themeID)
+
+		assert.Equal(t, p.TextMuted, nextCol, themeID)
+		assert.Equal(t, 1, nextW, themeID)
+		assert.True(t, nextDash, themeID)
+
+		assert.Equal(t, p.Warning, loopCol, themeID)
+		assert.Equal(t, 3, loopW, themeID)
+		assert.False(t, loopDash, themeID)
+
+		assert.Equal(t, p.TextMuted, jmpCol, themeID)
+		assert.Equal(t, 1, jmpW, themeID)
+		assert.False(t, jmpDash, themeID)
+	}
+}
+
+func TestCFGZoomReadoutAndMinimap(t *testing.T) {
+	ts := newTestShell(t, nil)
+	ts.w, ts.h = 1600, 900
+	openGraph(t, ts, buildCFGBinary(t))
+	ts.shell.btnDisasmPlace.Click()
+	ts.settle()
+	assert.Contains(t, labels(&ts.router), "100%")
+
+	ts.shell.cfg.btnIn.Click()
+	ts.settle()
+	assert.Contains(t, labels(&ts.router), "125%")
+
+	ts.shell.cfg.btnOut.Click()
+	ts.frame()
+	ts.shell.cfg.btnOut.Click()
+	ts.settle()
+	assert.Contains(t, labels(&ts.router), "75%")
+
+	// Small graphs (<= 12 blocks) do not show a minimap.
+	assert.True(t, ts.shell.cfg.minimapRect.Empty(), "small graph should not show minimap")
+
+	// Large graphs (> 12 blocks) show an interactive minimap that pans without selecting.
+	_, shell := newStaticTestShell(t, config.DefaultConfig())
+	a, _ := chainCFG(t, 24, 3)
+	a.Selected = 0
+	var router input.Router
+	var ops op.Ops
+	frame := func() {
+		ops.Reset()
+		shell.layoutCFGCanvas(newTestLayoutContext(&ops, &router, 600, 400), a)
+		router.Frame(&ops)
+	}
+	shell.cfg.zoom = 1.0
+	frame()
+	frame()
+	mr := shell.cfg.minimapRect
+	require.False(t, mr.Empty(), "large graph should show minimap")
+	inner := shell.cfg.minimapInner
+	before := shell.cfg.off
+	at := f32.Pt(float32(inner.Min.X+inner.Dx()/2), float32(inner.Max.Y-2))
+	click(&router, at)
+	frame()
+	frame()
+	assert.NotEqual(t, before, shell.cfg.off, "clicking minimap should pan")
+	assert.Equal(t, 0, a.Selected, "clicking minimap must not select an instruction")
+}

@@ -4,7 +4,9 @@ While no debug session is active, the **Disasm** inspector tab shows a static di
 
 ## In the main panel
 
-**Open in main**, beside the inspector's **Copy** button while the Disasm tab is shown, moves the whole panel to a **Disassembly** tab after your source tabs. Stack, Memory and the other inspector tabs stay beside it. **Dock**, the tab's close icon and `Ctrl+W` move it back; none of them closes the binary or a file. `Move Disassembly to/from Main Panel` (`view.toggleDisasmMain`) does the same from the Command Palette. Every session starts with the panel in the inspector.
+**Open in main**, beside the inspector's **Copy** button while the Disasm tab is shown, moves the whole panel to a **Disassembly** tab after your source tabs. **Copy** and **Dock** sit on the same tab strip row; **Dock**, the tab's close icon and `Ctrl+W` move it back without closing the binary or a file. `Move Disassembly to/from Main Panel` (`view.toggleDisasmMain`) does the same from the Command Palette. Every session starts with the panel in the inspector.
+
+While browsing a static binary in the main panel with no debug session active, the right-hand dock switches to **Binary Context** (**Overview**, **Symbols**, and **XREFs**) instead of showing zeroed registers. Click **CPU Inspector** (or use a CPU panel shortcut) to switch back, and **Binary Context** to return. Starting a debug session automatically restores the CPU Inspector.
 
 Selecting a source tab, opening a file, following a definition or reaching a [lesson](tutorials.md) step about the editor in the Learn tab brings the source to the front and leaves the Disassembly tab open. A debugger stop does not. See [shortcuts.md](shortcuts.md#disassembly-in-the-main-panel) for the keys.
 
@@ -19,7 +21,7 @@ Scripts can get the same listing with [`--disasm`](headless.md#--disasm-file).
 
 ## Overview, Symbols and Strings
 
-The strip under the header switches what the panel shows: **Listing · Graph · Overview · Symbols · Strings · References · Search** (it scrolls when the inspector is narrow). It is there without a debug session and while you debug the opened binary, and any navigation (a click in these views, `Ctrl+G`, **Back**) returns to the listing, except that the [Graph](#control-flow-graph) view stays and follows.
+The strip in the header switches what the panel shows: **Listing · Graph · Overview · Symbols · Strings · References · Search** (inlined onto the file/action row on wide panes, and wrapped onto a scrollable row in narrow docked panes). It is there without a debug session and while you debug the opened binary, and any navigation (a click in these views, `Ctrl+G`, **Back**) returns to the listing, except that the [Graph](#control-flow-graph) view stays and follows.
 
 **Overview** lists the type, architecture, entry point, linkage, interpreter, build ID, symbol table, needed libraries and four mitigations:
 
@@ -68,15 +70,15 @@ The **Graph** view, or **Show Control-Flow Graph** (Command Palette, `binary.gra
 
 | Mark | Means |
 | --- | --- |
-| `taken` | the edge followed when the conditional jump at the end of the block is taken |
-| `next` | the edge followed when execution falls through |
-| `loop`, on a thicker edge | an edge back to an earlier block |
-| no word | an unconditional jump forward |
+| `taken` (solid success edge, bordered pill) | the edge followed when the conditional jump at the end of the block is taken |
+| `next` (dashed muted edge, bordered pill) | the edge followed when execution falls through |
+| `loop` (thick solid warning edge, bordered pill) | an edge back to an earlier block |
+| no word (thin solid muted edge) | an unconditional jump forward |
 | `›`, thicker border | the selected instruction and its block |
 | `via indirect jump` | a block that no edge reaches |
 | last line of a block | why control leaves the graph there: `returns`, `exits the program`, `continues in <name>` (another function, also reached through the PLT or a named GOT slot), and so on |
 
-Scroll with the wheel (`Shift`+wheel sideways) or drag. With the canvas focused, `PgUp` / `PgDn` scroll by a canvas height, `Home` / `End` go to the top and bottom, and `Left` / `Right` scroll by a canvas width. **−**, **+** and **Fit** zoom from 25% to 150%; below 50% a block shows only its address. For more room, [open the panel in main](#in-the-main-panel).
+Scroll with the wheel (`Shift`+wheel sideways) or drag. With the canvas focused, `PgUp` / `PgDn` scroll by a canvas height, `Home` / `End` go to the top and bottom, and `Left` / `Right` scroll by a canvas width. **−**, **+**, and **Fit** zoom from 25% to 150% with a live percentage readout between **−** and **+** (inlined onto the navigation row on wide panes); below 50% a block shows only its address. Graphs with more than 12 blocks show an interactive corner minimap for clicking or dragging to pan. For more room, [open the panel in main](#in-the-main-panel).
 
 Click a line, or move with `Up` / `Down`, to select it. `Enter` follows a call or jump: following a call shows the called function's graph, and `Alt+Left` returns. The other way up the call tree is **called from N places**, which opens **References** for the function's first instruction. `Tab` leaves the graph, and `Escape` returns to the listing at the same instruction. The listing is the text form of the graph.
 

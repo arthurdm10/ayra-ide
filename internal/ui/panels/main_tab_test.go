@@ -3,6 +3,7 @@ package panels
 import (
 	"errors"
 	"fmt"
+	"image"
 	"os"
 	"path/filepath"
 	"slices"
@@ -255,10 +256,19 @@ func TestEntryPointsFollowLocation(t *testing.T) {
 func TestMainDisasmFocus(t *testing.T) {
 	ts := mainDisasm(t)
 	s := ts.shell
+	// With Binary Context active, Ctrl+F6 skips the unrendered lower CPU inspector.
+	for i, tag := range []event.Tag{&s.regFocus, &s.consoleFocus, &s.explorerFocus, &s.mainFocus} {
+		ts.press(key.NameF6, key.ModCtrl)
+		ts.frame()
+		require.True(t, ts.focused(tag), "Binary Context Ctrl+F6 number %d went elsewhere", i+1)
+	}
+	// With CPU Inspector active, Ctrl+F6 visits all five panels.
+	s.binaryDock.showCPU = true
+	ts.frame()
 	for i, tag := range []event.Tag{&s.regFocus, &s.subFocus, &s.consoleFocus, &s.explorerFocus, &s.mainFocus} {
 		ts.press(key.NameF6, key.ModCtrl)
 		ts.frame()
-		require.True(t, ts.focused(tag), "Ctrl+F6 number %d went elsewhere", i+1)
+		require.True(t, ts.focused(tag), "CPU Inspector Ctrl+F6 number %d went elsewhere", i+1)
 	}
 	d := ts.ctrl.Snapshot().Analysis.Listing
 	ts.ctrl.SelectInsn(insnWith(t, d, "call") - 1)
@@ -883,4 +893,45 @@ func TestOpenBinaryPickerStartsInWorkspace(t *testing.T) {
 	asked := answerDialog(ts.shell.explorer, "", filedialog.ErrCanceled)
 	ts.command(app.CmdOpenBinary)
 	require.Equal(t, ts.ctrl.Snapshot().WorkspaceRoot, (<-asked).Dir)
+}
+
+func TestMainDisasmConsolidatedHeader(t *testing.T) {
+	ts := mainDisasm(t)
+	ts.w, ts.h = 1600, 900
+	ts.command(app.CmdBinaryGraph)
+	waitGraph(t, ts.ctrl)
+	ts.settle()
+
+	nodes := ts.router.AppendSemantics(nil)
+	boundsOf := func(label string) (image.Rectangle, bool) {
+		for _, n := range nodes {
+			if n.Desc.Label == label {
+				return n.Desc.Bounds, true
+			}
+		}
+		return image.Rectangle{}, false
+	}
+
+	tabB, ok := boundsOf("Disassembly")
+	require.True(t, ok, "Disassembly tab")
+	copyB, ok := boundsOf("Copy")
+	require.True(t, ok, "Copy button")
+	dockB, ok := boundsOf("Dock")
+	require.True(t, ok, "Dock button")
+	assert.InDelta(t, tabB.Min.Y, copyB.Min.Y, 6, "Copy should sit on the tab strip row")
+	assert.InDelta(t, tabB.Min.Y, dockB.Min.Y, 6, "Dock should sit on the tab strip row")
+
+	// Row 1 merges binary metadata, view tabs, and flavor toggle.
+	listingB, ok := boundsOf("Listing")
+	require.True(t, ok, "Listing view tab")
+	flavorB, ok := boundsOf("Flavor: Intel")
+	require.True(t, ok, "Flavor button")
+	assert.InDelta(t, listingB.Min.Y, flavorB.Min.Y, 6, "View tabs and Flavor should share Row 1")
+
+	// Row 2 merges Go-to/Back/Forward with Graph controls when wide.
+	fitB, ok := boundsOf("Fit")
+	require.True(t, ok, "Fit button")
+	pctB, ok := boundsOf("100%")
+	require.True(t, ok, "Zoom readout")
+	assert.InDelta(t, fitB.Min.Y, pctB.Min.Y, 6, "Zoom percentage and Fit should share Row 2")
 }

@@ -52,6 +52,9 @@ var (
 )
 
 func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
+	if s.binaryContextActive(snap) {
+		return s.layoutBinaryContextDock(gtx, snap)
+	}
 	p := s.th.Palette
 	dbg := snap.Debug
 	s.regSplit.values.update(&dbg)
@@ -1003,21 +1006,23 @@ func (t registerTable) sides() (left, right unit.Dp) {
 
 // registerTable is what the register header and rows of a frame are drawn from.
 type registerTable struct {
-	regs           []debug.RegisterEntry
-	nameW, valueW  int
-	cols           regColumnFit // of the rows
-	head           regColumnFit // of the headings
-	compact        bool         // the rows show one value column
-	zebra, canEdit bool
-	short          bool        // the column is too short for many rows
-	stop           liveStopKey // the stop on show, zero while the program runs
+	regs             []debug.RegisterEntry
+	nameW, valueW    int
+	cols             regColumnFit // of the rows
+	head             regColumnFit // of the headings
+	compact          bool         // the rows show one value column
+	zebra, canEdit   bool
+	short            bool        // the column is too short for many rows
+	showBinaryToggle bool        // shows the "Binary Context" return toggle in the header
+	stop             liveStopKey // the stop on show, zero while the program runs
 }
 
 func (s *Shell) registerTable(gtx layout.Context, snap app.StateSnapshot) registerTable {
 	tbl := registerTable{
-		regs:    snap.Debug.Registers,
-		nameW:   gtx.Dp(unit.Dp(float32(s.th.Section(config.SectionRegisters).Size) * 3.6)),
-		zebra:   snap.ZebraRows,
+		regs:             snap.Debug.Registers,
+		nameW:            gtx.Dp(unit.Dp(float32(s.th.Section(config.SectionRegisters).Size) * 3.6)),
+		zebra:            snap.ZebraRows,
+		showBinaryToggle: s.binaryContextAvailable(snap) && s.binaryDock.showCPU,
 		canEdit: snap.DebugState == app.DebugStopped && snap.HistoryCursor < 0,
 	}
 	if snap.DebugState == app.DebugStopped || snap.HistoryCursor >= 0 {
@@ -1175,6 +1180,14 @@ func (s *Shell) layoutRegistersTitle(gtx layout.Context, tbl registerTable) layo
 						)
 					}),
 					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if !tbl.showBinaryToggle {
+							return layout.Dimensions{}
+						}
+						return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return components.CompactButton(gtx, s.th, config.SectionRegisters, &s.binaryDock.btnToggleMode, "Binary Context", p.Accent, false)
+						})
+					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return components.CompactButton(gtx, s.th, config.SectionRegisters, &s.btnRegCopy, "Copy", p.Text, false)
 					}),
