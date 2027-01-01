@@ -54,7 +54,7 @@ Linux builds on machines without Vulkan headers use `-tags novulkan` (OpenGL ES 
 ```bash
 make build          # go build -tags novulkan -o ayra-ide ./cmd/ayra-ide
 make test           # go test -tags novulkan -v ./...
-make test-fast      # every test once in random order, slow packages in parallel shards; RACE=1 adds -race, NO_SKIP=1 fails on a skipped test
+make test-fast      # every test once in random order, slow packages in parallel shards; RACE=1 adds -race, NO_SKIP=1 fails on a skipped test, PART=k/n runs the k-th of n parts
 make test-race      # go test -race -tags novulkan ./... (verify zero data races)
 make vet            # go vet -tags "novulkan windowbench" ./...
 make lint           # golangci-lint run (configured in .golangci.yml)
@@ -62,7 +62,7 @@ make perf           # allocation tests without -race; fails if TestShellFrameAll
 make bench          # frame timings per scenario into build/bench/<commit>.txt; BENCH_COUNT=10
 make bench-compare  # fails if a frame got slower than on the merge base with main; BASE=main BENCH_THRESHOLD=10 (percent)
 make bench-window   # drawing time per scenario in a real window (needs a desktop session); WINDOW_COUNT=6
-make ci             # go.mod check, build, vet, lint, perf, doctor, test-fast with -race (skips fail, so it needs clang and 32-bit gcc libraries), display-less --grade smoke check
+make ci             # ci-static (go.mod check, build, vet, lint, perf, doctor, display-less --grade smoke check), then ci-test (test-fast with -race; skips fail, so it needs clang and 32-bit gcc libraries)
 make gdb-matrix     # GDB 12–18 container suite via scripts/gdb-matrix.sh
 make rr-test        # rr replay suite in containers for four rr and GDB pairs via scripts/rr-test.sh
 make check-links    # fetches every lesson source and archive URL (needs network; not part of make ci)
@@ -77,6 +77,7 @@ make vuln           # govulncheck: known vulnerabilities in code we call (needs 
 - `make bench-compare` checks a branch for slower frames; it needs the network once for benchstat and is best run on an idle machine. Compare the timings of any two commits with `go run golang.org/x/perf/cmd/benchstat@latest old.txt new.txt` on two `make bench` files from the same machine.
 - Name GDB integration tests in `internal/debug` with `GDB` in the function name; `make gdb-matrix` selects them with `-test.run GDB`. It runs all `internal/headless` tests. Leave `GDB` out of the name of an `internal/debug` test that needs gcc: the containers have none, and a skipped test fails the row.
 - Run `make gdb-matrix` after changing `internal/debug` or `internal/headless`: GDB 12–18 differ in argument quoting and `record full` behavior, so passing on the local GDB is not enough.
+- The CI workflow runs `make ci-static` and `make ci-test PART=k/3` as separate jobs. A check added to `make ci` must be in one of the two targets to run there.
 
 ---
 

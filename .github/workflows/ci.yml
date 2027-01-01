@@ -1,5 +1,6 @@
 # Runs `make ci` (go.mod check, build, vet, lint, allocation tests, race tests) on every pull
-# request and on main. A skipped test fails it, so every tool is installed here.
+# request and on main, as four jobs side by side: the static half, and the race tests in three
+# parts. A skipped test fails it, so every tool is installed here.
 name: CI
 
 on:
@@ -16,9 +17,18 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  ci:
+  check:
+    name: ${{ matrix.target }} ${{ matrix.part }}
     runs-on: ubuntu-26.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: ci-static
+          - { target: ci-test, part: 1/3 }
+          - { target: ci-test, part: 2/3 }
+          - { target: ci-test, part: 3/3 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,6 +36,18 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          # Its cache has one key for every job of every workflow, and only the first to
+          # finish writes it: the race build would never be kept.
+          cache: false
+      # A cache for the static half and one for the race tests, whose parts build the same.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/.cache/golangci-lint
+            ~/go/pkg/mod
+          key: go-${{ matrix.target }}-${{ hashFiles('go.mod', 'go.sum', '.github/workflows/ci.yml') }}
+          restore-keys: go-${{ matrix.target }}-
       - name: Install the toolchain and Gio's headers
         run: |
           sudo apt-get update
@@ -34,5 +56,21 @@ jobs:
             libwayland-dev libx11-dev libx11-xcb-dev libxcursor-dev libxfixes-dev \
             libxkbcommon-dev libxkbcommon-x11-dev libegl-dev libgles-dev
       - name: Install golangci-lint
+        if: matrix.target == 'ci-static'
         run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
-      - run: make ci
+      - run: make "$TARGET"
+        env:
+          TARGET: ${{ matrix.target }}
+          PART: ${{ matrix.part }}
+
+  # The ruleset for pull requests to main requires the check named "ci".
+  ci:
+    needs: check
+    if: always() # a skipped check would count as passed
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - run: test "$RESULT" = success
+        env:
+          RESULT: ${{ needs.check.result }}
