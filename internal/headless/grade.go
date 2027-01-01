@@ -89,6 +89,9 @@ func RunGrade(ctx context.Context, opts GradeOptions, deps Deps, stdout, stderr 
 	if len(programs) == 0 {
 		return usage(stderr, "no assembly programs in %s", opts.ProgramsDir)
 	}
+	if project := projectOf(filepath.Join(dir, programs[0])); project.Machine != "" {
+		return usage(stderr, "%s", app.MachineRefusal("--grade", project.Machine))
+	}
 	if opts.TestsDir == "" {
 		return usage(stderr, "no tests directory given")
 	}

@@ -41,6 +41,8 @@ func Doctor(ctx context.Context) []ToolStatus {
 	clang.OptionalFor = "the Clang assembler"
 	rr := checkTool(ctx, "rr", "--version")
 	rr.OptionalFor = "Record and Replay"
+	qemu := checkTool(ctx, "qemu-system-x86_64", "--version")
+	qemu.OptionalFor = "boot sectors and kernels"
 	claude := checkTool(ctx, "claude", "--version")
 	claude.OptionalFor = "AI Explain through Claude Code"
 	codex := checkTool(ctx, "codex", "--version")
@@ -54,6 +56,7 @@ func Doctor(ctx context.Context) []ToolStatus {
 		checkTool(ctx, "nasm", "-v"),
 		clang,
 		rr,
+		qemu,
 		claude,
 		codex,
 	}

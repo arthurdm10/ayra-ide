@@ -177,3 +177,20 @@ func TestRunGradeTextShowsAssemblerError(t *testing.T) {
 	require.Contains(t, out, "bad.s:2: ", "no error line")
 	require.Contains(t, out, "frobnicate", "no error line")
 }
+
+// Boot code must not run as a Linux program.
+func TestMachineProjectIsRefused(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "boot.s")
+	require.NoError(t, os.WriteFile(path, []byte("hlt\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".ayra.json"), []byte(`{"machine": "boot-sector"}`), 0o600))
+	var out, errOut bytes.Buffer
+	code := RunSnapshot(t.Context(), SnapshotOptions{Path: path, Assembler: "gas"}, realDeps(), &out, &errOut)
+	assert.Equal(t, exitUsage, code)
+	assert.Contains(t, errOut.String(), "--headless: only for Linux programs")
+	errOut.Reset()
+	code = RunGrade(t.Context(), GradeOptions{ProgramsDir: dir, TestsDir: dir}, realDeps(), &out, &errOut)
+	assert.Equal(t, exitUsage, code)
+	assert.Contains(t, errOut.String(), "--grade: only for Linux programs")
+	assert.Empty(t, out.String())
+}

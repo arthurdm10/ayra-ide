@@ -49,6 +49,7 @@ func (b *fakeBackend) getLastReq() toolchain.BuildRequest {
 		ExtraAsm:     slices.Clone(b.lastReq.ExtraAsm),
 		ExtraLink:    slices.Clone(b.lastReq.ExtraLink),
 		LinkLibc:     b.lastReq.LinkLibc,
+		Machine:      b.lastReq.Machine,
 	}
 }
 
@@ -63,6 +64,7 @@ func (b *fakeBackend) Build(ctx context.Context, req toolchain.BuildRequest) (*t
 		ExtraAsm:     slices.Clone(req.ExtraAsm),
 		ExtraLink:    slices.Clone(req.ExtraLink),
 		LinkLibc:     req.LinkLibc,
+		Machine:      req.Machine,
 	}
 	fn := b.buildFn
 	baseDir := b.baseDir
@@ -160,6 +162,7 @@ func (e *fakeDebugEngine) getLastSpec() debug.LaunchSpec {
 		Syntax:      e.lastSpec.Syntax,
 		StopAtMain:  e.lastSpec.StopAtMain,
 		ReplayTrace: e.lastSpec.ReplayTrace,
+		Machine:     e.lastSpec.Machine,
 	}
 }
 
@@ -240,6 +243,7 @@ func (e *fakeDebugEngine) Start(ctx context.Context, spec debug.LaunchSpec) (<-c
 		Syntax:      spec.Syntax,
 		StopAtMain:  spec.StopAtMain,
 		ReplayTrace: spec.ReplayTrace,
+		Machine:     spec.Machine,
 	}
 	e.mu.Unlock()
 	e.startCalls.Add(1) // after lastSpec, which tests read once they see the call

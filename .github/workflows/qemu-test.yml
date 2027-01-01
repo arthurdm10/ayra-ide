@@ -7,12 +7,14 @@ on:
     branches: [main]
     paths:
       - internal/debug/**
+      - "internal/app/**"
       - internal/toolchain/**
       - scripts/qemu-test.sh
       - .github/workflows/qemu-test.yml
   pull_request:
     paths:
       - internal/debug/**
+      - "internal/app/**"
       - internal/toolchain/**
       - scripts/qemu-test.sh
       - .github/workflows/qemu-test.yml

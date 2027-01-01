@@ -28,6 +28,7 @@ ROWS=(
 
 mkdir -p build/qemu-test
 CGO_ENABLED=0 go test -c -tags 'novulkan qemu' -o build/qemu-test/debug.test ./internal/debug
+CGO_ENABLED=0 go test -c -tags 'novulkan qemu' -o build/qemu-test/app.test ./internal/app
 
 run_row() {
 	local qemu gdb image install rc=0 result gotqemu gotgdb log
@@ -36,10 +37,12 @@ run_row() {
 	"$CONTAINER" run --rm -v "$PWD/build/qemu-test:/w:ro" "$image" sh -c "{ $install; } || exit 1"'
 		qemu-system-x86_64 --version
 		gdb --version | head -1
-		/w/debug.test -test.v -test.count=1 -test.timeout 5m -test.run QEMU >/tmp/debug.log 2>&1
-		rc=$?
-		cat /tmp/debug.log
-		grep -q "^--- PASS: TestQEMU" /tmp/debug.log || { echo "qemu-test: no QEMU test passed"; rc=1; }
+		rc=0
+		for pkg in debug app; do
+			/w/$pkg.test -test.v -test.count=1 -test.timeout 5m -test.run QEMU >/tmp/$pkg.log 2>&1 || rc=1
+			cat /tmp/$pkg.log
+			grep -q "^--- PASS: TestQEMU" /tmp/$pkg.log || { echo "qemu-test: no QEMU test passed in $pkg"; rc=1; }
+		done
 		exit $rc
 	' >"$log" 2>&1 || rc=$?
 

@@ -144,7 +144,7 @@ func decodeWindow(mem []byte, addr uint64, bits int, flavor string, table lineTa
 // machineInsnText prints inst at addr, with the symbol of a branch target as
 // GDB does.
 func machineInsnText(inst x86asm.Inst, addr uint64, flavor string, syms *elfSymbols) string {
-	text := ""
+	var text string
 	if flavor == "intel" {
 		text = x86asm.IntelSyntax(inst, addr, nil)
 	} else {

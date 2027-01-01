@@ -30,17 +30,20 @@ var ErrNoProgram = errors.New("no program is running")
 type consoleSession struct {
 	master, slave *os.File
 	done          chan struct{} // closed when the pump exits
+	// machine marks the serial port of an emulated machine, which sends escape
+	// sequences and expects Enter as a carriage return.
+	machine bool
 }
 
 // openConsole opens a pty and starts pumping its output into the log. It
 // must be called from a goroutine tracked by c.wg. Every session it returns
 // must be passed to endConsole exactly once.
-func (c *Controller) openConsole() (*consoleSession, error) {
+func (c *Controller) openConsole(machine bool) (*consoleSession, error) {
 	master, slave, err := pty.Open()
 	if err != nil {
 		return nil, err
 	}
-	cs := &consoleSession{master: master, slave: slave, done: make(chan struct{})}
+	cs := &consoleSession{master: master, slave: slave, done: make(chan struct{}), machine: machine}
 	c.wg.Go(func() { c.pumpConsole(cs) })
 	return cs, nil
 }
@@ -52,9 +55,13 @@ func (c *Controller) pumpConsole(cs *consoleSession) {
 	defer close(cs.done)
 	buf := make([]byte, consoleReadSize)
 	var carry []byte // incomplete UTF-8 sequence from the previous read
+	var escapes escapeFilter
 	for {
 		n, err := cs.master.Read(buf)
 		data := buf[:n]
+		if cs.machine {
+			data = escapes.strip(data)
+		}
 		if len(carry) > 0 {
 			data = append(carry, data...)
 		}
@@ -185,6 +192,9 @@ func (c *Controller) writeConsole(s string) error {
 	c.mu.Unlock()
 	if cs == nil {
 		return ErrNoProgram
+	}
+	if cs.machine {
+		s = strings.ReplaceAll(s, "\n", "\r")
 	}
 	_ = cs.master.SetWriteDeadline(time.Now().Add(consoleWriteTimeout))
 	_, err := cs.master.WriteString(s)

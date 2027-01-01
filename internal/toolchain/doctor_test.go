@@ -51,9 +51,9 @@ func TestDoctorOrder(t *testing.T) {
 			optional = append(optional, st.Name)
 		}
 	}
-	want := []string{"as", "ld", "objdump", "gcc", "gdb", "nasm", "clang", "rr", "claude", "codex"}
+	want := []string{"as", "ld", "objdump", "gcc", "gdb", "nasm", "clang", "rr", "qemu-system-x86_64", "claude", "codex"}
 	require.True(t, slices.Equal(names, want), "names = %v, want %v", names, want)
-	require.Equal(t, []string{"clang", "rr", "claude", "codex"}, optional, "optional = %v, want clang, rr, claude and codex", optional)
+	require.Equal(t, []string{"clang", "rr", "qemu-system-x86_64", "claude", "codex"}, optional, "optional = %v, want clang, rr, QEMU, claude and codex", optional)
 }
 
 func TestStatusWord(t *testing.T) {
