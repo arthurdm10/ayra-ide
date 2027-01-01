@@ -87,7 +87,7 @@ func (r *stopReader) hasCode(code string, atCol0 bool) bool {
 	switch {
 	case strings.ContainsAny(word, "=%[") || strings.HasPrefix(rest, "="):
 		return false // an assignment, or a directive of NASM or its preprocessor
-	case strings.HasPrefix(word, "res"), word == "equ":
+	case r.rules != dialectGAS && strings.HasPrefix(word, "res") && itemBytes[word] > 0, word == "equ":
 		return false
 	case word == "align", word == "times", word == "incbin", formatDataWords[word]:
 		return !r.data // NASM records a line for these among code

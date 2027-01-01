@@ -31,6 +31,7 @@ v/* nop
 v   nop */
 =loop: incq %rax
 =	two
+=	restore_regs
 v	.byte 0x90
 v	.p2align 4
 =	lock
@@ -59,6 +60,8 @@ v_start:
 v; nop
 v.loop:
 =	two
+=	restore_regs
+v	resb 4
 =	db 0x90
 =	align 16
 =	rep movsb
