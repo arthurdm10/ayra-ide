@@ -8,6 +8,8 @@ import (
 	"slices"
 	"testing"
 
+	"gioui.org/io/input"
+	"gioui.org/op"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -92,6 +94,36 @@ func TestConsoleInputButtonHidesTheRowOfGDBMode(t *testing.T) {
 	s.btnConsoleInputToggle.Click()
 	ts.settle()
 	assert.NotContains(t, labels(&ts.router), "(gdb)")
+}
+
+// The tabs keep room beside the controls, which stay whole.
+func TestEditorHeaderInANarrowPane(t *testing.T) {
+	ts := newTestShell(t, nil)
+	snap := ts.ctrl.Snapshot()
+	snap.CoverageCount, snap.ShowInlays = 3, true
+	snap.Breakpoints = []int{1, 2}
+	snap.History = []app.StopHistoryEntry{{RIP: 0x401000}}
+	snap.Tabs[0].Scratch, snap.Tabs[0].Dirty = false, true
+	ts.shell.activeSyscallLabel = "sys_rt_sigprocmask"
+	const width = 420
+	var router input.Router
+	var ops op.Ops
+	ts.shell.layoutEditorHeaderRow(newTestLayoutContext(&ops, &router, width, 300), snap)
+	router.Frame(&ops)
+	for _, want := range []string{"2 breakpoints", "Inlays: on", "Clear Coverage (3)", "Save"} {
+		x := labelStart(t, &router, want)
+		assert.GreaterOrEqual(t, x, width*2/5, "%s takes the room of the tabs", want)
+		assert.Less(t, x, width-20, want)
+	}
+}
+
+// labelStart returns the left edge of a label.
+func labelStart(t *testing.T, router *input.Router, label string) int {
+	t.Helper()
+	nodes := router.AppendSemantics(nil)
+	i := slices.IndexFunc(nodes, func(n input.SemanticNode) bool { return n.Desc.Label == label || n.Desc.Description == label })
+	require.GreaterOrEqual(t, i, 0, "no %q among %q", label, labels(router))
+	return nodes[i].Desc.Bounds.Min.X
 }
 
 func TestAddWatchpointShowsItsForm(t *testing.T) {
