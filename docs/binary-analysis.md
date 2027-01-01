@@ -6,6 +6,8 @@ While no debug session is active, the **Disassembly** tab shows a static disasse
 
 The tab comes after your source tabs. The **Binary** icon on the left Activity Rail or `Ctrl+Alt+D` opens it, and so does opening a binary or a command that shows something in it, such as **Show Control-Flow Graph**. Its close icon and `Ctrl+W` close it and keep the binary open. **Copy** is at the end of the tab strip.
 
+Instructions of x86 files have the [syntax colors](theming.md#syntax-x86-64) of the theme, in the listing and in the graph. The current instruction of a debug session is plain, so that it stays readable on its highlight.
+
 While browsing a static binary with no debug session active, the right-hand dock switches to **Binary Context** (**Overview**, **Symbols**, and **XREFs**) instead of showing zeroed registers. Click **CPU Inspector** (or use a CPU panel shortcut) to switch back, and **Binary Context** to return. Starting a debug session automatically restores the CPU Inspector.
 
 Selecting a source tab, opening a file, following a definition or reaching a [lesson](tutorials.md) step about the editor in the Learn tab brings the source to the front and leaves the Disassembly tab open. A debugger stop does not. See [shortcuts.md](shortcuts.md#in-the-disassembly-tab) for the keys.

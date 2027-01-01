@@ -8,6 +8,7 @@ import (
 
 	"github.com/arthurdm10/ayra-ide/internal/app"
 	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/lang"
 	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 	"github.com/arthurdm10/ayra-ide/internal/ui/components"
 	uitheme "github.com/arthurdm10/ayra-ide/internal/ui/theme"
@@ -694,14 +695,15 @@ func (s *Shell) drawCFGEdges(gtx layout.Context, g *toolchain.CFG) {
 	}
 }
 
-// drawCFGText draws one line with its top left corner at "at".
-func (s *Shell) drawCFGText(gtx layout.Context, at image.Point, width int, weight font.Weight, fg color.NRGBA, txt string) {
+// drawCFGText draws one line with its top left corner at "at", its tokens in the
+// syntax colors.
+func (s *Shell) drawCFGText(gtx layout.Context, at image.Point, width int, weight font.Weight, fg color.NRGBA, txt string, tokens []lang.Token) {
 	defer op.Offset(at).Push(gtx.Ops).Pop()
 	gtx.Constraints = layout.Constraints{Max: image.Pt(width, int(2*s.cfg.ch))}
 	l := s.th.Label(config.SectionEditor, weight, txt)
 	l.Color = fg
 	l.MaxLines = 1
-	l.Layout(gtx)
+	layoutTokens(gtx, &s.th.Palette, l, tokens)
 }
 
 // drawCFGMark marks the current instruction on the line whose top left corner
@@ -738,7 +740,7 @@ func (s *Shell) drawCFGBlocks(gtx layout.Context, a app.Analysis, g *toolchain.C
 			return image.Rectangle{Min: top, Max: image.Pt(r.Max.X, top.Y+int(v.ch))}
 		}
 		if selected {
-			fillCFGRect(gtx.Ops, row(1+a.Selected-b.First), p.ActiveLineBg)
+			fillCFGRect(gtx.Ops, row(1+a.Selected-b.First), config.ThinTint(p.ActiveLineBg, p.EditorBg))
 		}
 		here := current >= b.First && current <= b.Last
 		if here {
@@ -753,7 +755,7 @@ func (s *Shell) drawCFGBlocks(gtx layout.Context, a app.Analysis, g *toolchain.C
 					s.drawCFGMark(gtx, at)
 					at.X, room = at.X+cols(2), room-cols(2)
 				}
-				s.drawCFGText(gtx, at, room, font.Bold, p.Text, fmt.Sprintf("0x%x", a.Listing.Insns[b.First].Addr))
+				s.drawCFGText(gtx, at, room, font.Bold, p.Text, fmt.Sprintf("0x%x", a.Listing.Insns[b.First].Addr), nil)
 			}
 		} else {
 			first := max(int(float32(-r.Min.Y)/v.ch), 0)
@@ -761,9 +763,16 @@ func (s *Shell) drawCFGBlocks(gtx layout.Context, a app.Analysis, g *toolchain.C
 			for line := first; line < end; line++ {
 				text, insn := g.Line(i, line)
 				weight, fg := font.Normal, p.Text
+				var tokens []lang.Token
+				if insn >= 0 && insnColored(nil, insn == current) { // graphs are of x86 code only
+					tokens = s.insnTokens(text)
+				}
 				switch {
 				case line == 0:
 					weight = font.Bold
+					if b.First < len(a.Listing.Insns) && a.Listing.Insns[b.First].Label != "" {
+						fg = p.Label
+					}
 				case insn < 0:
 					fg = p.LineNum // the exit
 				case insn == current || insn == a.Selected:
@@ -771,10 +780,10 @@ func (s *Shell) drawCFGBlocks(gtx layout.Context, a app.Analysis, g *toolchain.C
 					if insn == current {
 						s.drawCFGMark(gtx, v.pixel(float32(b.X), float32(b.Y+line)))
 					} else {
-						s.drawCFGText(gtx, v.pixel(float32(b.X)+0.5, float32(b.Y+line)), cols(2), font.Bold, p.Text, "›")
+						s.drawCFGText(gtx, v.pixel(float32(b.X)+0.5, float32(b.Y+line)), cols(2), font.Bold, p.Text, "›", nil)
 					}
 				}
-				s.drawCFGText(gtx, inner(line), width, weight, fg, text)
+				s.drawCFGText(gtx, inner(line), width, weight, fg, text, tokens)
 			}
 		}
 		border, stroke := p.TextMuted, thin
@@ -815,7 +824,7 @@ func (s *Shell) drawCFGWords(gtx layout.Context, g *toolchain.CFG) {
 		off := op.Offset(pill.Min).Push(gtx.Ops)
 		strokeInsetRect(gtx.Ops, pill.Size(), border, p.Border)
 		off.Pop()
-		s.drawCFGText(gtx, at, width+int(v.cw)+1, font.Normal, fg, txt)
+		s.drawCFGText(gtx, at, width+int(v.cw)+1, font.Normal, fg, txt, nil)
 	}
 	for i, e := range g.Edges {
 		var txt string

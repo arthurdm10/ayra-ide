@@ -165,6 +165,8 @@ All keys returned by `config.PaletteKeys()` are listed below. Tokens marked *(su
 
 ### Syntax (`x86-64`)
 
+These colors apply to the editor and to the instructions in the **Disassembly** tab. Bold, italic and underline are for the editor only.
+
 | Token Key | Name in Settings | Purpose |
 | --- | --- | --- |
 | `mnemonic` | Mnemonic | x86-64 instructions (e.g. `mov`, `lea`, `add`), rendered bold. System, privileged, I/O and trap instructions (e.g. `syscall`, `cpuid`, `hlt`) use `warning` instead, bold and underlined. |

@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Changed
+- Some syntax colors of Paper Light, High Contrast Dark and High Contrast Light are slightly stronger, to be readable on the rows of the disassembly.
+- The editor colors `XMMWORD`, `YMMWORD`, `ZMMWORD`, `OWORD`, `TBYTE` and `FWORD` like the other operand sizes.
 - The breakpoint dialog shows the code of the line and asks whether to stop or to log a message, with the message field only for logging. **Enabled** is a checkbox, **Remove** stands apart from **Save** and only shows for a breakpoint that exists, and the fields scroll in a short window.
 - Disabled breakpoints are grey instead of the color of active ones, in the gutter, the Debug sidebar, the Disassembly tab and beside folded lines.
 - The gutter marks a breakpoint on a line without code, which stops at the next instruction (`◒`), or never when there is none below (`⊘`). Resting the pointer on it says so.
@@ -33,6 +35,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Cleaner workbench chrome and grouped debug toolbar:** removed the duplicate **Learn** button from the top bar (it stays in the Explorer tab strip), removed the duplicate assembler and syntax flavor text from the status bar, merged the editor's filename sub-bar controls (`breakpoints`, `Clear Coverage`, `Inlays`, `Save`, active syscall, and disk-conflict notice) onto the tab strip row, and moved the execution status badge from the Console header into the top toolbar so it stays visible when the Console is collapsed. The stopped debug toolbar is now grouped into four divider-separated clusters (`Continue / Stop`, stepping, event navigation, and recording/reverse), showing `Start Rec to step back` until recording or `rr` replay is active.
 
 ### Added
+- **Syntax colors in the Disassembly tab:** instructions, symbols and strings in the listing, the control-flow graph and the live disassembly have the colors of the editor.
 - **Watched values:** the Watch tab lists registers, flags and memory of your choice and reads them again at every stop, as a signed, unsigned or hex number, a string, or an array. Values that changed since the stop before are marked with `*` and a color. An entry that cannot be read says why without affecting the others, and expressions that assign or call a function are refused. The list is saved for each folder. See [Watched values](docs/debugging.md#watched-values).
 - **Registers say what they point at:** the symbol, the kind of memory and the text stored there, in a card on hover or keyboard focus, and beside the value when the inspector is wide enough. The card of a register in the editor shows it too. See [Debugging](docs/debugging.md#inspecting-and-editing-a-paused-program).
 - **System calls are explained:** when the program is paused on `syscall`, with or without Catch Syscalls, a banner names the call and shows its arguments as descriptors, flag and signal names, `fcntl` and `futex` operations, paths and text. On `call` it lists the six registers for integer arguments. Both also work in History and in replays. See [Debugging](docs/debugging.md#what-a-call-is-given).

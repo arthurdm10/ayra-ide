@@ -6,9 +6,11 @@ import (
 	"image/color"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/arthurdm10/ayra-ide/internal/app"
 	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/lang"
 	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 	"github.com/arthurdm10/ayra-ide/internal/ui/components"
 
@@ -40,6 +42,7 @@ type staticMarks struct {
 	bp      bool // a breakpoint is set here
 	aligned bool // the listing begins at a known instruction, so one can be set
 	rip     bool // this is the current instruction
+	colored bool // the instruction is drawn in the syntax colors
 	actions bool // the session is paused inside the file: run to and set PC
 }
 
@@ -323,6 +326,7 @@ func (s *Shell) layoutStaticDisasm(gtx layout.Context, snap app.StateSnapshot) l
 				if snap.BinaryDebug && snap.DebugState == app.DebugStopped && snap.BinaryPCInside {
 					m.actions, m.rip = true, insns[i].Addr == snap.BinaryPC
 				}
+				m.colored = insnColored(a.Info, m.rip)
 				return s.layoutStaticRow(gtx, snap.ZebraRows, i, i == a.Selected, &insns[i], text, m)
 			})
 		}),
@@ -524,8 +528,9 @@ func (s *Shell) layoutStaticRow(gtx layout.Context, zebra bool, i int, selected 
 	}
 	marker, weight := " ", font.Normal
 	if selected {
-		// Only Text is contrast-checked on ActiveLineBg for every theme.
-		bg, addrColor, sideColor = p.ActiveLineBg, p.Text, p.Text
+		// Of the colors here, only Text and the syntax colors are contrast-checked
+		// on ActiveLineBg for every theme.
+		bg, addrColor, sideColor = config.ThinTint(p.ActiveLineBg, p.PanelBg), p.Text, p.Text
 		marker, weight = "›", font.Bold
 	}
 	if m.rip {
@@ -542,6 +547,26 @@ func (s *Shell) layoutStaticRow(gtx layout.Context, zebra bool, i int, selected 
 			l.MaxLines = 1
 			return l.Layout(gtx)
 		}
+	}
+
+	insn := func(gtx layout.Context) layout.Dimensions {
+		l := s.th.Label(config.SectionEditor, weight, in.Text)
+		l.MaxLines = 1
+		if !m.colored {
+			return l.Layout(gtx)
+		}
+		return layoutTokens(gtx, &s.th.Palette, l, s.insnTokens(in.Text))
+	}
+	side := func(gtx layout.Context) layout.Dimensions {
+		l := s.th.Label(config.SectionEditor, font.Normal, symbol)
+		l.Color, l.MaxLines = sideColor, 1
+		if !m.colored || symbol == "" {
+			return l.Layout(gtx)
+		}
+		// Not scanned: the string can hold quotes and "<".
+		end := utf8.RuneCountInString(str)
+		tokens := [2]lang.Token{{End: end, Kind: lang.TokenString}, {Start: end, End: utf8.RuneCountInString(symbol), Kind: lang.TokenLabel}}
+		return layoutTokens(gtx, &s.th.Palette, l, tokens[:])
 	}
 
 	button := func(btn *widget.Clickable, width unit.Dp, name, txt string, fg color.NRGBA) layout.FlexChild {
@@ -567,7 +592,7 @@ func (s *Shell) layoutStaticRow(gtx layout.Context, zebra bool, i int, selected 
 				if in.Label == "" {
 					return layout.Dimensions{}
 				}
-				return layout.Inset{Top: unit.Dp(4), Left: unit.Dp(6)}.Layout(gtx, cell(font.Bold, in.Label+":", p.Text))
+				return layout.Inset{Top: unit.Dp(4), Left: unit.Dp(6)}.Layout(gtx, cell(font.Bold, in.Label+":", p.Label))
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Background{}.Layout(gtx,
@@ -588,8 +613,8 @@ func (s *Shell) layoutStaticRow(gtx layout.Context, zebra bool, i int, selected 
 								})),
 								layout.Rigid(cell(font.Normal, fmt.Sprintf("0x%-10x ", in.Addr), addrColor)),
 								// Shares, so long opcodes cannot push the instruction out.
-								layout.Flexed(0.5, cell(weight, in.Text, p.Text)),
-								layout.Flexed(0.2, cell(font.Normal, symbol, sideColor)),
+								layout.Flexed(0.5, insn),
+								layout.Flexed(0.2, side),
 								layout.Flexed(0.3, cell(font.Normal, in.Opcodes, sideColor)),
 								column(m.actions, button(&r.setPC, 18, "Set next instruction", " |→", p.Warning)),
 								column(m.actions, button(&r.run, 18, "Run to here", " →|", p.Accent)),

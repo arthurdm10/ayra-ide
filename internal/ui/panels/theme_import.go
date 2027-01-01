@@ -484,24 +484,14 @@ var previewLines = sync.OnceValue(func() [][]previewSpan {
 })
 
 func previewSpanStyle(p config.Palette, kind lang.TokenKind) (color.NRGBA, font.Weight, font.Style) {
+	weight, style := font.Normal, font.Regular
 	switch kind {
-	case lang.TokenMnemonic, lang.TokenUnusualMnemonic:
-		return p.Mnemonic, font.Bold, font.Regular
-	case lang.TokenRegister:
-		return p.Register, font.Normal, font.Regular
-	case lang.TokenDirective:
-		return p.Directive, font.Normal, font.Regular
-	case lang.TokenLabel:
-		return p.Label, font.Bold, font.Regular
-	case lang.TokenNumber:
-		return p.Number, font.Normal, font.Regular
-	case lang.TokenString:
-		return p.String, font.Normal, font.Regular
+	case lang.TokenMnemonic, lang.TokenUnusualMnemonic, lang.TokenLabel:
+		weight = font.Bold
 	case lang.TokenComment:
-		return p.Comment, font.Normal, font.Italic
-	default:
-		return p.Text, font.Normal, font.Regular
+		style = font.Italic
 	}
+	return tokenColor(&p, kind, p.Text), weight, style
 }
 
 // layoutThemePreview draws a small editor and register view in the colors of

@@ -305,6 +305,7 @@ type Shell struct {
 	disasmAddrRows  []widget.Clickable
 	disasmRunRows   []widget.Clickable
 	disasmSetPCRows []widget.Clickable
+	insnTokenCache  map[string][]lang.Token // by instruction text; see insnTokens
 
 	// Static listing shown while no session is active (static_disasm.go).
 	staticList      widget.List
