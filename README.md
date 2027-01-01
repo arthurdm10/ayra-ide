@@ -46,7 +46,7 @@ Lessons run in the real editor and debugger. Some stop at an instruction and ask
 
 ## Reading binaries
 
-![The control-flow graph of a binary search, in the light theme.](docs/images/graph.png)
+![The control-flow graph of a binary search, in a dark, color-blind safe theme.](docs/images/graph.png)
 
 Open any x86-64 ELF file to get its disassembly, symbols, strings and cross-references, or draw a function as a graph. Opening a file only reads it. Nothing runs until you choose Debug Binary and confirm. See [Binary analysis](docs/binary-analysis.md).
 
