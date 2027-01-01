@@ -39,6 +39,9 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          # Its cache is the one the Security workflow's jobs share, and the first job to
+          # finish writes it: this one's two test binaries would leave them little.
+          cache: false
       - run: make gdb-matrix CONTAINER=docker
       - name: Show the log of each GDB, without the tests that passed
         if: failure()

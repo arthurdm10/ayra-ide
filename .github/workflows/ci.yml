@@ -30,14 +30,17 @@ jobs:
           # Its cache has one key for every job of every workflow, and only the first to
           # finish writes it: the race build would never be kept.
           cache: false
+      # A key for each commit, and the latest one with the same modules to start from: a
+      # cache found by its whole key is not saved again, and Go drops from it what it has
+      # not used for five days.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cache/go-build
             ~/.cache/golangci-lint
             ~/go/pkg/mod
-          key: go-ci-static-${{ hashFiles('go.mod', 'go.sum', '.github/workflows/ci.yml') }}
-          restore-keys: go-ci-static-
+          key: go-ci-static-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
+          restore-keys: go-ci-static-${{ hashFiles('go.mod', 'go.sum') }}-
       - name: Install the toolchain and Gio's headers
         run: |
           sudo apt-get update
@@ -75,8 +78,8 @@ jobs:
             ~/.cache/go-build
             ~/.cache/golangci-lint
             ~/go/pkg/mod
-          key: go-ci-test-${{ hashFiles('go.mod', 'go.sum', '.github/workflows/ci.yml') }}
-          restore-keys: go-ci-test-
+          key: go-ci-test-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
+          restore-keys: go-ci-test-${{ hashFiles('go.mod', 'go.sum') }}-
       - name: Install the toolchain and Gio's headers
         run: |
           sudo apt-get update
