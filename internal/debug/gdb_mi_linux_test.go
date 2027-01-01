@@ -1799,8 +1799,12 @@ func startRecording(t *testing.T, eng *GDBEngine, ch <-chan Event) {
 // fails its row of the GDB matrix.
 func xstateUnwritable(t *testing.T, eng *GDBEngine, err error) bool {
 	t.Helper()
-	if err == nil || !strings.Contains(err.Error(), "Couldn't write extended state status") ||
-		eng.currentSession().gdbMajor(t.Context()) >= 14 {
+	if err == nil || !strings.Contains(err.Error(), "Couldn't write extended state status") {
+		return false
+	}
+	// Only those two: a version that cannot be read is 0 and excuses nothing.
+	s := eng.currentSession()
+	if s == nil || !slices.Contains([]int{12, 13}, s.gdbMajor(t.Context())) {
 		return false
 	}
 	t.Logf("not checked, this GDB cannot write the extended state of this processor: %v", err)
