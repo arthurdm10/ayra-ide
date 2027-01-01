@@ -115,8 +115,9 @@ func (c *regColumns) copyModes() []app.RegisterFormat {
 
 // regColumnFit holds the pixel width of each column and the gap between them.
 type regColumnFit struct {
-	w   [len(regColumnModes)]int
-	gap int
+	w    [len(regColumnModes)]int
+	gap  int
+	hexW int // what HEX needs to draw a space in its middle
 }
 
 // regColumnText returns the text of column col for v. BIN drops leading zero
@@ -130,27 +131,27 @@ func regColumnText(col int, v uint64) string {
 	return txt
 }
 
+// hexMidpoint is where a HEX value is split in two halves for the eye.
+const hexMidpoint = len("0x00000000")
+
 // dimHexPrefixRunes returns how many leading runes of txt ("0x" plus leading
-// zeros, keeping at least the final hex digit bright) should be dimmed for
-// scannability.
+// zeros and midpoint spaces, keeping at least the final hex digit bright)
+// should be dimmed for scannability.
 func dimHexPrefixRunes(txt string) int {
 	if len(txt) < 3 || txt[0] != '0' || txt[1] != 'x' {
 		return 0
 	}
 	i := 2
-	for i < len(txt)-1 && txt[i] == '0' {
+	for i < len(txt)-1 && (txt[i] == '0' || txt[i] == ' ') {
 		i++
 	}
 	return i
 }
 
 // paintTwoToneLabel draws l with its first dimRunes runes in dimColor and the
-// remainder in l.Color, emitting one semantic label matching widget.Label's
-// sizing and baseline so height and screen-reader output are unchanged.
-func paintTwoToneLabel(gtx layout.Context, l material.LabelStyle, dimRunes int, dimColor color.NRGBA) layout.Dimensions {
-	if dimRunes <= 0 {
-		return l.Layout(gtx)
-	}
+// remainder in l.Color, matching widget.Label's sizing and baseline. Screen
+// readers get label, the value without the space drawn in its middle.
+func paintTwoToneLabel(gtx layout.Context, l material.LabelStyle, label string, dimRunes int, dimColor color.NRGBA) layout.Dimensions {
 	cs := gtx.Constraints
 	l.Shaper.LayoutString(text.Parameters{
 		Font:            l.Font,
@@ -241,7 +242,7 @@ func paintTwoToneLabel(gtx layout.Context, l material.LabelStyle, dimRunes int, 
 	viewport.Min = viewport.Min.Add(padding.Min)
 	viewport.Max = viewport.Max.Add(padding.Max)
 	clipStack := clip.Rect(viewport).Push(gtx.Ops)
-	semantic.LabelOp(l.Text).Add(gtx.Ops)
+	semantic.LabelOp(label).Add(gtx.Ops)
 	call.Add(gtx.Ops)
 	clipStack.Pop()
 	return dims
@@ -258,7 +259,8 @@ func (s *Shell) fitRegColumns(gtx layout.Context, regs []debug.RegisterEntry, ro
 	byteW := s.th.Label(config.SectionRegisters, font.Bold, probe).Layout(gtx).Size.X + 1
 	m.Stop()
 
-	c := regColumnFit{gap: byteW / 4}
+	columnW := func(runes int) int { return (runes*byteW + len(probe) - 1) / len(probe) }
+	c := regColumnFit{gap: byteW / 4, hexW: columnW(hexMidpoint + len(" 00000000"))}
 	visible := 0
 	for col := range c.w {
 		if s.regCols.hidden[col] {
@@ -272,7 +274,11 @@ func (s *Shell) fitRegColumns(gtx layout.Context, regs []debug.RegisterEntry, ro
 				n = max(n, len(regColumnText(col, r.PrevValue)))
 			}
 		}
-		c.w[col] = (n*byteW + len(probe) - 1) / len(probe)
+		c.w[col] = columnW(n)
+	}
+	// The space in the middle of HEX is the first to give way.
+	if !s.regCols.hidden[0] {
+		c.w[0] = max(c.w[0], c.hexW)
 	}
 	over := max(visible-1, 0)*c.gap - room
 	for col := range c.w {
@@ -282,6 +288,9 @@ func (s *Shell) fitRegColumns(gtx layout.Context, regs []debug.RegisterEntry, ro
 		by := max(min(over, c.w[col]-least), 0)
 		c.w[col] -= by
 		over -= by
+	}
+	if !s.regCols.hidden[0] {
+		shrink(0, columnW(hexMidpoint+len("00000000")))
 	}
 	for col := range slices.Backward(c.w[:]) {
 		if !s.regCols.hidden[col] {
@@ -337,8 +346,13 @@ func (s *Shell) layoutRegValue(gtx layout.Context, fit regColumnFit, v uint64, w
 		txt := regColumnText(col, v)
 		l := s.th.Label(config.SectionRegisters, weight, txt)
 		l.Color = fg
-		if col == 0 && fg != muted {
-			return paintTwoToneLabel(gtx, l, dimHexPrefixRunes(txt), muted)
+		if col == 0 {
+			if gtx.Constraints.Max.X >= fit.hexW {
+				// One allocation for both: this runs for every register in a frame.
+				both := txt[:hexMidpoint] + " " + txt[hexMidpoint:] + txt
+				l.Text, txt = both[:len(txt)+1], both[len(txt)+1:]
+			}
+			return paintTwoToneLabel(gtx, l, txt, dimHexPrefixRunes(l.Text), muted)
 		}
 		return l.Layout(gtx)
 	})

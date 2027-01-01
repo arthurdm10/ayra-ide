@@ -117,7 +117,7 @@ func TestShortInspectorShowsARegisterRow(t *testing.T) {
 // At 250% the previous value of a changed register is below the pane, and
 // scrolling the registers brings all of it in.
 func TestShortInspectorScrollsToThePreviousValue(t *testing.T) {
-	ts := memoryShell(t, 1280, 800, 2.5, longRegs, changedReg(0))
+	ts := memoryShell(t, 1280, 760, 2.5, longRegs, changedReg(0))
 	top := func(label string) int {
 		for _, n := range ts.router.AppendSemantics(nil) {
 			if n.Desc.Label == label {
@@ -252,7 +252,7 @@ func TestShortInspectorSplitFollowsAClick(t *testing.T) {
 
 // At 250% a row is taller than its pane, and the keys reach all of it.
 func TestShortInspectorKeysReadTallRows(t *testing.T) {
-	ts := memoryShell(t, 1280, 800, 2.5, longRegs, changedReg(0), func(snap *debug.Snapshot) {
+	ts := memoryShell(t, 1280, 760, 2.5, longRegs, changedReg(0), func(snap *debug.Snapshot) {
 		for i := range 16 {
 			snap.Stack = append(snap.Stack, debug.StackSlot{Offset: 8 * i, Address: 0x7fffffffe000 + uint64(8*i)})
 		}

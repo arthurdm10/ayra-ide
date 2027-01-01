@@ -218,10 +218,25 @@ func (s *Shell) layoutStack(gtx layout.Context, d *debug.Snapshot, snap app.Stat
 	s.stack.update(d)
 	rows := s.stack.rows
 	if len(rows) == 0 {
-		return layout.Inset{Top: unit.Dp(8), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			l := s.th.Label(config.SectionStack, font.Normal, "Start Debug to inspect live stack frames.")
-			l.Color = p.TextMuted
-			return l.Layout(gtx)
+		return layout.Inset{Top: unit.Dp(8), Bottom: unit.Dp(8), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return components.Card(gtx, s.th, p.Bg, p.Border, func(gtx layout.Context) layout.Dimensions {
+				gtx = fullWidth(gtx)
+				return layout.Inset{Top: unit.Dp(8), Bottom: unit.Dp(8), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							l := s.th.Label(config.SectionStack, font.Bold, "Return-Address Guard Ready")
+							l.Color = p.Success
+							return l.Layout(gtx)
+						}),
+						layout.Rigid(layout.Spacer{Height: unit.Dp(2)}.Layout),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							l := s.th.Label(config.SectionStack, font.Normal, "Start Debug to inspect live stack frames.")
+							l.Color = p.TextMuted
+							return l.Layout(gtx)
+						}),
+					)
+				})
+			})
 		})
 	}
 
@@ -255,18 +270,31 @@ func (s *Shell) layoutStack(gtx layout.Context, d *debug.Snapshot, snap app.Stat
 }
 
 func (s *Shell) layoutStackHeader(gtx layout.Context, row *stackRow) layout.Dimensions {
-	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			l := s.th.Label(config.SectionStack, font.Bold, row.text)
-			l.MaxLines = 1
-			return l.Layout(gtx)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			l := s.th.Label(config.SectionStack, font.Normal, row.label)
-			l.Color = s.th.Palette.TextMuted
-			return l.Layout(gtx)
-		}),
-	)
+	p := s.th.Palette
+	pillBg, pillFg := p.HeaderBg, p.TextMuted
+	tag := "CALLER"
+	if row.frame == 0 {
+		pillBg, pillFg = p.Accent, p.Bg
+		tag = "CURRENT"
+	}
+	return layout.Inset{Top: unit.Dp(3), Bottom: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return components.Card(gtx, s.th, p.Bg, p.Border, func(gtx layout.Context) layout.Dimensions {
+			gtx = fullWidth(gtx)
+			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						l := s.th.Label(config.SectionStack, font.Bold, row.text)
+						l.MaxLines = 1
+						return l.Layout(gtx)
+					}),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.Pill(gtx, s.th, config.SectionStack, tag, pillBg, pillFg)
+					}),
+				)
+			})
+		})
+	})
 }
 
 // canGuard reports whether the stack shown is that of the paused program, not one

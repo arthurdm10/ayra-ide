@@ -182,6 +182,12 @@ func (s *Shell) shownView(a app.Analysis) binaryView {
 	return s.binaryView
 }
 
+// scrollStaticTo shows row i of the listing with three rows above it.
+func (s *Shell) scrollStaticTo(i int) {
+	s.staticList.ScrollTo(max(i-3, 0))
+	s.staticFollow = true
+}
+
 // staticScrollList is the list that panel scroll keys move in the static state.
 func (s *Shell) staticScrollList(snap app.StateSnapshot) *widget.List {
 	if s.shownView(snap.Analysis) == viewListing {
@@ -207,7 +213,7 @@ func (s *Shell) showBinaryView(a app.Analysis, v binaryView) {
 	}
 	// The listing returns at the instruction the graph was left on.
 	if s.binaryView == viewGraph && v == viewListing && a.Selected >= 0 {
-		s.staticList.ScrollTo(max(a.Selected-3, 0))
+		s.scrollStaticTo(a.Selected)
 	}
 	s.binaryView = v
 	s.binaryFilter.SetText(query)

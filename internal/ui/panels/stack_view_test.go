@@ -167,7 +167,7 @@ func TestStackTabShowsFrames(t *testing.T) {
 		ts.settle()
 		drawn := strings.Join(labels(&ts.router), "\n")
 		for _, want := range []string{
-			"factorial", "current", "caller", "local  ← rsp", "saved rbx  ← rbp", "returns to main+0x12",
+			"factorial", "CURRENT", "CALLER", "local  ← rsp", "saved rbx  ← rbp", "returns to main+0x12",
 			"called through a pointer", "… 480 bytes not shown", "OVERWRITTEN, was main+0x12 at the last stop",
 		} {
 			assert.Contains(t, drawn, want, id)

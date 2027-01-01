@@ -134,12 +134,7 @@ func (s *Shell) layoutConsole(gtx layout.Context, snap app.StateSnapshot) layout
 
 	filterChip := func(btn *widget.Clickable, label string, f consoleFilter) layout.FlexChild {
 		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			active := s.consoleFilter == f
-			accent := p.TextMuted
-			if active {
-				accent = p.Accent
-			}
-			return components.CompactButton(gtx, s.th, config.SectionConsole, btn, label, accent, active)
+			return components.FilterChip(gtx, s.th, config.SectionConsole, btn, label, s.consoleFilter == f)
 		})
 	}
 
@@ -157,11 +152,11 @@ func (s *Shell) layoutConsole(gtx layout.Context, snap app.StateSnapshot) layout
 						hdr := hdrBuf[:0]
 						hdr = append(hdr,
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return components.CompactButton(gtx, s.th, config.SectionConsole, &s.btnConsoleTabLogs, "Console", p.Accent, s.activeConsoleTab == consoleTabLogs)
+								return components.StripTab(gtx, s.th, config.SectionConsole, &s.btnConsoleTabLogs, "Console", s.activeConsoleTab == consoleTabLogs)
 							}),
-							layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+							layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return components.CompactButton(gtx, s.th, config.SectionConsole, &s.btnConsoleTabRefs, refsLabel, p.Accent, s.activeConsoleTab == consoleTabRefs)
+								return components.StripTab(gtx, s.th, config.SectionConsole, &s.btnConsoleTabRefs, refsLabel, s.activeConsoleTab == consoleTabRefs)
 							}),
 						)
 						if s.activeConsoleTab == consoleTabLogs {
@@ -331,12 +326,14 @@ func (s *Shell) layoutConsoleInput(gtx layout.Context, snap app.StateSnapshot) l
 		hint = "Run or Debug a program to type input"
 	}
 
-	inputGtx := gtx
-	if !enabled {
-		inputGtx = gtx.Disabled()
+	input := func(gtx layout.Context) layout.Context {
+		if !enabled {
+			return gtx.Disabled()
+		}
+		return gtx
 	}
 	for {
-		ev, ok := s.consoleInput.Update(inputGtx)
+		ev, ok := s.consoleInput.Update(input(gtx))
 		if !ok {
 			break
 		}
@@ -377,7 +374,7 @@ func (s *Shell) layoutConsoleInput(gtx layout.Context, snap app.StateSnapshot) l
 			}),
 			layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				dims := components.TextField(inputGtx, s.th, config.SectionConsole, &s.consoleInput, hint)
+				dims := components.TextField(input(gtx), s.th, config.SectionConsole, &s.consoleInput, hint)
 				if s.focusConsoleInput {
 					s.focusConsoleInput = false
 					gtx.Execute(key.FocusCmd{Tag: &s.consoleInput})

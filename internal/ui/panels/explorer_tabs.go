@@ -26,16 +26,27 @@ func (e *ExplorerPanel) layoutModeTabs(gtx layout.Context, th *uitheme.ResolvedT
 		func(gtx layout.Context) layout.Dimensions {
 			gtx = fullWidth(gtx)
 			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				tab := func(btn *widget.Clickable, label string, tab explorerTab) layout.Widget {
+				seg := func(btn *widget.Clickable, label string, tab explorerTab) layout.Widget {
 					return func(gtx layout.Context) layout.Dimensions {
-						return components.CompactButton(gtx, th, config.SectionWorkspace, btn, label, p.Accent, e.activeTab == tab)
+						return components.SegmentedItem(gtx, th, config.SectionWorkspace, btn, label, e.activeTab == tab, true)
 					}
 				}
-				return components.Flow(gtx, 2,
-					tab(&e.btnTabFiles, "Files", explorerTabFiles),
-					tab(&e.btnTabOutline, "Outline", explorerTabOutline),
-					tab(&e.btnTabSearch, "Search", explorerTabSearch),
-					tab(&e.btnTabLearn, "Learn", explorerTabLearn))
+				if gtx.Constraints.Max.X < gtx.Dp(unit.Dp(176)) {
+					return components.Flow(gtx, 2,
+						func(gtx layout.Context) layout.Dimensions {
+							return components.CompactButton(gtx, th, config.SectionWorkspace, &e.btnTabFiles, "Files", p.Accent, e.activeTab == explorerTabFiles)
+						},
+						func(gtx layout.Context) layout.Dimensions {
+							return components.CompactButton(gtx, th, config.SectionWorkspace, &e.btnTabOutline, "Outline", p.Accent, e.activeTab == explorerTabOutline)
+						},
+						func(gtx layout.Context) layout.Dimensions {
+							return components.CompactButton(gtx, th, config.SectionWorkspace, &e.btnTabSearch, "Search", p.Accent, e.activeTab == explorerTabSearch)
+						})
+				}
+				return components.SegmentedGroup(gtx, th,
+					seg(&e.btnTabFiles, "Files", explorerTabFiles),
+					seg(&e.btnTabOutline, "Outline", explorerTabOutline),
+					seg(&e.btnTabSearch, "Search", explorerTabSearch))
 			})
 		},
 	)

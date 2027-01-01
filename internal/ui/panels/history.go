@@ -271,9 +271,20 @@ func (s *Shell) layoutFlagReasonsBanner(gtx layout.Context, reasons []debug.Flag
 			return layout.Inset{Left: unit.Dp(4), Top: unit.Dp(2)}.Layout(gtx, l.Layout)
 		}))
 	}
-	return s.banner(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-	})
+	return layout.Background{}.Layout(gtx,
+		func(gtx layout.Context) layout.Dimensions { return fillMinRect(gtx, p.PanelBg) },
+		func(gtx layout.Context) layout.Dimensions {
+			gtx = fullWidth(gtx)
+			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return components.Card(gtx, s.th, p.Bg, p.Border, func(gtx layout.Context) layout.Dimensions {
+					gtx = fullWidth(gtx)
+					return layout.Inset{Top: unit.Dp(5), Bottom: unit.Dp(5), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+					})
+				})
+			})
+		},
+	)
 }
 
 // banner draws content on the inspector's banner strip, as the branch and

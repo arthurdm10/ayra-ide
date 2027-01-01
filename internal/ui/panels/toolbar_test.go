@@ -20,8 +20,8 @@ import (
 
 // topRow lists the buttons of the toolbar's first row in Tab order.
 func topRow(s *Shell) (btns []*widget.Clickable, labels []string) {
-	return []*widget.Clickable{&s.btnRun, &s.btnDebug, &s.btnAsm, &s.btnSyntax, &s.btnSettings},
-		[]string{s.keyLabel("Run", app.CmdRun), s.keyLabel("Debug", app.CmdDebugContinue), "ASM: GAS", "Syntax: Intel", "Settings"}
+	return []*widget.Clickable{&s.btnAsmSeg[0], &s.btnAsmSeg[1], &s.btnAsmSeg[2], &s.btnRun, &s.btnDebug, &s.btnSyntax, &s.btnToggleInspector},
+		[]string{"GAS", "NASM", "Clang", s.keyLabel("Run", app.CmdRun), s.keyLabel("Debug", app.CmdDebugContinue), "Syntax: Intel", "Toggle Inspector"}
 }
 
 // topBounds returns the screen area of the highest button that holds label.
@@ -80,10 +80,30 @@ func TestTopToolbarRowKeepsItsPlaceWhenWide(t *testing.T) {
 	ts := newTestShell(t, nil)
 	_, names := topRow(ts.shell)
 	run := ts.topBounds(names[0])
+	runCenterY := run.Min.Y + run.Dy()/2
 	for _, l := range names {
-		assert.Equal(t, run.Min.Y, ts.topBounds(l).Min.Y, "%s is on the one line", l)
+		b := ts.topBounds(l)
+		assert.InDelta(t, runCenterY, b.Min.Y+b.Dy()/2, 2, "%s is vertically centered on the one line", l)
 	}
-	assert.Equal(t, 1280-12, ts.topBounds("Settings").Max.X, "Settings ends at the right inset")
+	assert.Equal(t, 1280-12, ts.topBounds("Toggle Inspector").Max.X, "Toggle Inspector ends at the right inset")
+}
+
+func TestTopToolbarSegmentedAssemblerAndStatusPill(t *testing.T) {
+	ts := newTestShell(t, nil)
+	ts.ctrl.UpdateConfig(func(c *config.Config) {})
+	var router input.Router
+	var ops op.Ops
+	snap := ts.ctrl.Snapshot()
+	snap.AssemblerList = []toolchain.Kind{toolchain.KindGAS, toolchain.KindNASM, toolchain.KindClang}
+	snap.Assembler = toolchain.KindGAS
+	snap.StatusKind = "ok"
+	snap.StatusText = "Ready"
+	ts.shell.layoutToolbar(newTestLayoutContext(&ops, &router, 1280, 800), snap)
+	router.Frame(&ops)
+	got := labels(&router)
+	for _, want := range []string{"Ayra IDE", "x86-64", "GAS", "NASM", "Clang", "Ready"} {
+		assert.Contains(t, got, want)
+	}
 }
 
 func TestToolbarBrandIcon(t *testing.T) {

@@ -106,7 +106,7 @@ func (s *Shell) syncStaticListing(a app.Analysis) {
 		}
 		pos := s.staticList.Position
 		if a.Selected >= 0 && (newListing || a.Selected <= pos.First || a.Selected >= pos.First+pos.Count-1) {
-			s.staticList.ScrollTo(max(a.Selected-3, 0)) // with some context above
+			s.scrollStaticTo(a.Selected)
 		}
 	}
 }
@@ -293,6 +293,16 @@ func (s *Shell) layoutStaticDisasm(gtx layout.Context, snap app.StateSnapshot) l
 			if body != nil {
 				return body(gtx)
 			}
+			defer func() {
+				// In a short pane the rows above push the selection out.
+				if s.staticFollow && a.Selected >= 0 {
+					if pos := s.staticList.Position; a.Selected >= pos.First+pos.Count {
+						scrollToSelection(&s.staticList, pos, a.Selected)
+						gtx.Execute(op.InvalidateCmd{})
+					}
+				}
+				s.staticFollow = false
+			}()
 			return material.List(s.th.Material, &s.staticList).Layout(gtx, rows, func(gtx layout.Context, i int) layout.Dimensions {
 				if i == len(insns) {
 					last := insns[i-1]

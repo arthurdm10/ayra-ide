@@ -28,6 +28,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/paint"
+	"gioui.org/unit"
 	"gioui.org/widget"
 	"github.com/oligo/gvcode"
 	gvsyntax "github.com/oligo/gvcode/textstyle/syntax"
@@ -54,12 +55,20 @@ type Shell struct {
 	cfgVersion uint64
 	knownFonts int
 
-	explorer       *ExplorerPanel
-	tabBar         *components.TabBar
-	verticalSplit  *components.SplitPane
-	explorerSplit  *components.SplitPane
-	editorSplit    *components.SplitPane
-	inspectorSplit *components.SplitPane
+	explorer        *ExplorerPanel
+	rail            activityRail
+	sidebarHidden   bool
+	inspectorHidden bool
+	idleFlagsHint   bool // explain the flags while nothing runs
+	wasDebugging    bool // in the last frame
+	explorerFit     splitFit
+	editorFit       splitFit
+	debugSide       debugSidebar
+	tabBar          *components.TabBar
+	verticalSplit   *components.SplitPane
+	explorerSplit   *components.SplitPane
+	editorSplit     *components.SplitPane
+	inspectorSplit  *components.SplitPane
 
 	tabEditor                   // of loadedTabID
 	hidden       []hiddenEditor // the last shown at the end
@@ -89,23 +98,23 @@ type Shell struct {
 	// it is not applied to a tab that was switched to since.
 	holdTab bool
 	// pasteTab is the tab that asked for the clipboard text still on its way.
-	pasteTab      string
-	diagVersion   uint64
-	revealSeq     uint64
-	followed      pausedLine
+	pasteTab            string
+	diagVersion         uint64
+	revealSeq           uint64
+	followed            pausedLine
 	tutorialPtr         *app.TutorialState
 	tutorialDocID       string
 	learnLayout         learnLayout
 	showTutorialAnchors bool
 	concealingAnchors   bool
 	btnToggleAnchors    widget.Clickable
-	syntaxFlavor  lang.SyntaxFlavor
-	syntaxAsm     toolchain.Kind
-	syntaxTokens  []gvsyntax.Token // the highlighting; the editor keeps its own copy
-	tokens        []lang.Token     // of tokensText, as tokensAsm reads it
-	tokenCache    lang.TokenCache  // holds tokens
-	tokensText    string
-	tokensAsm     toolchain.Kind
+	syntaxFlavor        lang.SyntaxFlavor
+	syntaxAsm           toolchain.Kind
+	syntaxTokens        []gvsyntax.Token // the highlighting; the editor keeps its own copy
+	tokens              []lang.Token     // of tokensText, as tokensAsm reads it
+	tokenCache          lang.TokenCache  // holds tokens
+	tokensText          string
+	tokensAsm           toolchain.Kind
 
 	// Language intelligence state (Milestone 5)
 	hoverActive        bool
@@ -140,24 +149,25 @@ type Shell struct {
 	lastRefVersion     uint64
 
 	// Toolbar, editor & console controls
-	btnRun          widget.Clickable
-	btnDebug        widget.Clickable
-	btnStep         widget.Clickable
-	btnNext         widget.Clickable
-	btnStepOut      widget.Clickable
-	btnRunToCursor  widget.Clickable
-	btnContinue     widget.Clickable
-	btnSyscallCatch widget.Clickable
-	btnToSyscall    widget.Clickable
-	btnToCall       widget.Clickable
-	btnInterrupt    widget.Clickable
-	btnStop         widget.Clickable
-	btnAsm          widget.Clickable
-	btnSyntax       widget.Clickable
-	btnSettings     widget.Clickable
-	btnSave         widget.Clickable
-	btnClearCov     widget.Clickable
-	btnToggleInlays widget.Clickable
+	btnRun                widget.Clickable
+	btnDebug              widget.Clickable
+	btnStep               widget.Clickable
+	btnNext               widget.Clickable
+	btnStepOut            widget.Clickable
+	btnRunToCursor        widget.Clickable
+	btnContinue           widget.Clickable
+	btnSyscallCatch       widget.Clickable
+	btnToSyscall          widget.Clickable
+	btnToCall             widget.Clickable
+	btnInterrupt          widget.Clickable
+	btnStop               widget.Clickable
+	btnAsmSeg             [3]widget.Clickable
+	btnSyntax             widget.Clickable
+	btnSettings           widget.Clickable
+	btnToggleInspector    widget.Clickable
+	btnSave               widget.Clickable
+	btnClearCov           widget.Clickable
+	btnToggleInlays       widget.Clickable
 	btnClearLogs          widget.Clickable
 	btnConsoleMode        widget.Clickable
 	gdbConsoleMode        bool
@@ -229,24 +239,24 @@ type Shell struct {
 	watchRemoveBtns []widget.Clickable
 
 	// SIMD inspector controls
-	btnSIMDFmt       widget.Clickable
-	btnSIMDLanesPrev widget.Clickable
-	btnSIMDLanesNext widget.Clickable
-	simdList         widget.List
-	simdLaneBtns     [][]widget.Clickable
-	simdFirstLane    int
-	simdCols         simdColCache
-	simdEditReg      string
-	simdEditLane     int
-	simdEditInput    widget.Editor
-	regValRows       []widget.Clickable
-	regEditBtns      []widget.Clickable
-	regCols          regColumns
-	regSplit         regSplit
-	regEditIdx       int
-	regEditName      string
-	regEditInput     widget.Editor
-	flagBtns         [7]widget.Clickable
+	btnSIMDFmt          widget.Clickable
+	btnSIMDLanesPrev    widget.Clickable
+	btnSIMDLanesNext    widget.Clickable
+	simdList            widget.List
+	simdLaneBtns        [][]widget.Clickable
+	simdFirstLane       int
+	simdCols            simdColCache
+	simdEditReg         string
+	simdEditLane        int
+	simdEditInput       widget.Editor
+	regValRows          []widget.Clickable
+	regEditBtns         []widget.Clickable
+	regCols             regColumns
+	regSplit            regSplit
+	regEditIdx          int
+	regEditName         string
+	regEditInput        widget.Editor
+	flagBtns            [7]widget.Clickable
 	showMinorFlags      bool
 	btnToggleMinorFlags widget.Clickable
 	stack               stackView
@@ -301,6 +311,7 @@ type Shell struct {
 	staticShownRows []int  // instructions laid out in the last frame
 	staticFile      string // which file the listing shows
 	staticSeq       uint64 // Analysis.Seq of the rows shown
+	staticFollow    bool   // the next frame checks that the selection is in view
 	staticNavSeq    uint64 // Analysis.NavSeq last scrolled to
 	gotoInput       widget.Editor
 	gotoErr         string
@@ -400,13 +411,13 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 		tabBar:     components.NewTabBar(),
 		verticalSplit: &components.SplitPane{
 			Axis:     layout.Vertical,
-			Ratio:    0.74,
+			Ratio:    0.78,
 			MinRatio: 0.25,
 			MaxRatio: 0.88,
 		},
 		explorerSplit: &components.SplitPane{
 			Axis:     layout.Horizontal,
-			Ratio:    0.20,
+			Ratio:    0.16,
 			MinRatio: 0.12,
 			MaxRatio: 0.45,
 		},
@@ -436,7 +447,10 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 		simdEditLane: -1,
 		watchWidth:   8,
 	}
+	s.explorerFit.ratio = s.explorerSplit.Ratio
+	s.editorFit.ratio = s.editorSplit.Ratio
 	s.tabEditor = s.newTabEditor()
+	s.explorer.debugBody = s.layoutDebugSidebar
 	s.workspaceSeq = snap.WorkspaceSeq
 	s.lastPanel = panelEditor
 	bpGutter.SetEditHandler(func(tabID string, line0 int) {
@@ -733,21 +747,31 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 					return components.HDivider(gtx, p.Border)
 				}),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					return s.verticalSplit.Layout(gtx, s.th,
-						func(gtx layout.Context) layout.Dimensions {
-							dims := s.layoutWorkspace(gtx, snap)
-							snap, _ = s.refreshState()
-							return dims
-						},
-						func(gtx layout.Context) layout.Dimensions {
-							list := &s.consoleList
-							if s.activeConsoleTab == consoleTabRefs {
-								list = &s.refList
-							}
-							return s.panelFrame(gtx, panelConsole, list, func(gtx layout.Context) layout.Dimensions {
-								return s.layoutConsole(gtx, snap)
-							})
-						},
+					return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return s.layoutActivityRail(gtx, snap)
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return components.VDivider(gtx, p.Border)
+						}),
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							return s.verticalSplit.Layout(gtx, s.th,
+								func(gtx layout.Context) layout.Dimensions {
+									dims := s.layoutWorkspace(gtx, snap)
+									snap, _ = s.refreshState()
+									return dims
+								},
+								func(gtx layout.Context) layout.Dimensions {
+									list := &s.consoleList
+									if s.activeConsoleTab == consoleTabRefs {
+										list = &s.refList
+									}
+									return s.panelFrame(gtx, panelConsole, list, func(gtx layout.Context) layout.Dimensions {
+										return s.layoutConsole(gtx, snap)
+									})
+								},
+							)
+						}),
 					)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -1392,20 +1416,26 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		s.focusPanel(gtx, prev)
 		return false
 	case app.CmdFocusRegisters:
+		s.inspectorHidden = false
 		s.binaryDock.showCPU = true
 		s.focusPanel(gtx, panelRegisters)
 		return false
 	case app.CmdFocusStack:
+		s.inspectorHidden = false
 		s.binaryDock.showCPU = true
 		s.activeInspectorTab = inspectorTabStack
 		s.focusPanel(gtx, panelInspector)
 		return false
 	case app.CmdFocusMemory:
+		s.inspectorHidden = false
 		s.binaryDock.showCPU = true
 		s.activeInspectorTab = inspectorTabMemory
 		s.focusPanel(gtx, panelInspector)
 		return false
 	case app.CmdFocusDisassembly:
+		if !s.disasmMain {
+			s.inspectorHidden = false
+		}
 		s.showDisasm()
 		s.focusPanel(gtx, s.disasmPanel())
 		return false
@@ -1413,27 +1443,32 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		s.moveDisasm(gtx, !s.disasmMain)
 		return false
 	case app.CmdFocusSIMD:
+		s.inspectorHidden = false
 		s.binaryDock.showCPU = true
 		s.activeInspectorTab = inspectorTabSIMD
 		s.focusPanel(gtx, panelInspector)
 		return false
 	case app.CmdFocusWatchpoints:
+		s.inspectorHidden = false
 		s.binaryDock.showCPU = true
 		s.activeInspectorTab = inspectorTabWatch
 		s.watchList.ScrollTo(watchpointFormRow(snap))
 		s.focusPanel(gtx, panelInspector)
 		return false
 	case app.CmdFocusHistory:
+		s.inspectorHidden = false
 		s.binaryDock.showCPU = true
 		s.activeInspectorTab = inspectorTabHistory
 		s.focusPanel(gtx, panelInspector)
 		return false
 	case app.CmdFocusTrace:
+		s.inspectorHidden = false
 		s.binaryDock.showCPU = true
 		s.activeInspectorTab = inspectorTabTrace
 		s.focusPanel(gtx, panelInspector)
 		return false
 	case app.CmdFocusVMMap:
+		s.inspectorHidden = false
 		s.binaryDock.showCPU = true
 		s.activeInspectorTab = inspectorTabVMMap
 		s.focusPanel(gtx, panelInspector)
@@ -1652,7 +1687,6 @@ func (s *Shell) handleClicks(gtx layout.Context) bool {
 		{s.btnToCall.Clicked(gtx), app.CmdContinueToCall},
 		{s.btnInterrupt.Clicked(gtx), app.CmdDebugInterrupt},
 		{s.btnStop.Clicked(gtx), app.CmdDebugStop},
-		{s.btnAsm.Clicked(gtx), app.CmdCycleAssembler},
 		{s.btnSyntax.Clicked(gtx) || s.btnDisasmSyntax.Clicked(gtx), app.CmdToggleSyntax},
 		{s.btnTraceFormat.Clicked(gtx), app.CmdCycleRegFormat},
 		{s.btnRegCopy.Clicked(gtx), app.CmdCopyRegisters},
@@ -1676,6 +1710,17 @@ func (s *Shell) handleClicks(gtx layout.Context) bool {
 		if c.clicked {
 			run(c.id)
 		}
+	}
+	s.handleActivityRailClicks(gtx)
+	for i, kind := range assemblerKinds {
+		if s.btnAsmSeg[i].Clicked(gtx) {
+			if s.ctrl.SetAssembler(kind) {
+				changed = true
+			}
+		}
+	}
+	if s.btnToggleInspector.Clicked(gtx) {
+		s.inspectorHidden = !s.inspectorHidden
 	}
 	if s.btnToggleAnchors.Clicked(gtx) {
 		s.showTutorialAnchors = !s.showTutorialAnchors
@@ -1878,8 +1923,75 @@ func copyText(gtx layout.Context, ctrl *app.Controller, label, text string) {
 	ctrl.AppendLog("[copy] copied " + label + " to clipboard")
 }
 
+// Least default widths of the side panes. They grow slowly in a wide window,
+// and a small or zoomed one caps them at a share of it.
+const (
+	inspectorWidth   unit.Dp = 420 // an address in HEX and DEC on one line
+	explorerMinWidth unit.Dp = 192 // Files, Outline and Search on one line
+)
+
+// splitFit keeps a divider at its default place as the window changes, until
+// the user or a lesson moves it.
+type splitFit struct {
+	ratio float32 // the last one set here
+}
+
+func (f *splitFit) fit(sp *components.SplitPane, ratio float32) {
+	if sp.Ratio == f.ratio {
+		sp.Ratio, f.ratio = ratio, ratio
+	}
+}
+
 func (s *Shell) layoutWorkspace(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
 	s.syncLearnLayout(snap)
+	// Starting a session opens the inspector, which can be closed again during it.
+	debugging := snap.DebugState != app.DebugIdle
+	if debugging && !s.wasDebugging {
+		s.inspectorHidden = false
+	}
+	s.wasDebugging = debugging
+	right := func(gtx layout.Context) layout.Dimensions {
+		curSnap, _ := s.refreshState()
+		mainPane := func(gtx layout.Context) layout.Dimensions {
+			if s.disasmFront {
+				return s.panelFrame(gtx, panelEditor, s.disasmScrollList(curSnap), func(gtx layout.Context) layout.Dimensions {
+					return s.layoutMainDisasm(gtx, curSnap)
+				})
+			}
+			return s.panelFrame(gtx, panelEditor, nil, func(gtx layout.Context) layout.Dimensions {
+				return s.layoutEditorPane(gtx, curSnap)
+			})
+		}
+		if s.inspectorHidden {
+			return mainPane(gtx)
+		}
+		if width := float32(gtx.Constraints.Max.X); width > 0 {
+			share := float32(0.41)
+			if width < float32(gtx.Dp(700)) {
+				share = 0.46 // less would wrap a 64-bit value
+			}
+			inspector := min(max(float32(gtx.Dp(inspectorWidth)), 0.3*width), share*width)
+			s.editorFit.fit(s.editorSplit, 1-inspector/width)
+		}
+		beforeRatio := s.editorSplit.Ratio
+		dims := s.editorSplit.Layout(gtx, s.th,
+			mainPane,
+			func(gtx layout.Context) layout.Dimensions {
+				return s.layoutInspectorPane(gtx, curSnap)
+			},
+		)
+		if s.learnLayout.active && s.editorSplit.Ratio != beforeRatio {
+			s.learnLayout.editorDragged = true
+		}
+		return dims
+	}
+	if s.sidebarHidden {
+		return right(gtx)
+	}
+	if width := float32(gtx.Constraints.Max.X); width > 0 {
+		explorer := min(max(float32(gtx.Dp(explorerMinWidth)), 0.16*width), 0.2*width)
+		s.explorerFit.fit(s.explorerSplit, explorer/width)
+	}
 	return s.explorerSplit.Layout(gtx, s.th,
 		func(gtx layout.Context) layout.Dimensions {
 			return s.panelFrame(gtx, panelExplorer, s.explorer.activeList(), func(gtx layout.Context) layout.Dimensions {
@@ -1899,29 +2011,7 @@ func (s *Shell) layoutWorkspace(gtx layout.Context, snap app.StateSnapshot) layo
 				return dims
 			})
 		},
-		func(gtx layout.Context) layout.Dimensions {
-			curSnap, _ := s.refreshState()
-			beforeRatio := s.editorSplit.Ratio
-			dims := s.editorSplit.Layout(gtx, s.th,
-				func(gtx layout.Context) layout.Dimensions {
-					if s.disasmFront {
-						return s.panelFrame(gtx, panelEditor, s.disasmScrollList(curSnap), func(gtx layout.Context) layout.Dimensions {
-							return s.layoutMainDisasm(gtx, curSnap)
-						})
-					}
-					return s.panelFrame(gtx, panelEditor, nil, func(gtx layout.Context) layout.Dimensions {
-						return s.layoutEditorPane(gtx, curSnap)
-					})
-				},
-				func(gtx layout.Context) layout.Dimensions {
-					return s.layoutInspectorPane(gtx, curSnap)
-				},
-			)
-			if s.learnLayout.active && s.editorSplit.Ratio != beforeRatio {
-				s.learnLayout.editorDragged = true
-			}
-			return dims
-		},
+		right,
 	)
 }
 

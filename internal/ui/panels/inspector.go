@@ -19,6 +19,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
+	"gioui.org/text"
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
@@ -122,6 +123,8 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 	p := s.th.Palette
 	dbg := snap.Debug
 	s.regSplit.values.update(&dbg)
+	// The hint is for a tall column only: it must not cost registers.
+	s.idleFlagsHint = snap.DebugState == app.DebugIdle && gtx.Constraints.Max.Y >= gtx.Dp(700)
 
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
@@ -501,7 +504,7 @@ func (s *Shell) oneColumnTable(gtx layout.Context, tbl registerTable) registerTa
 		tbl.valueW += 2*gtx.Dp(regRowPad) - gtx.Dp(regRowPadLeft) - gtx.Dp(regRowPadRight) +
 			gtx.Dp(regMarkW) - gtx.Dp(regMarkWCompact)
 		tbl.compact = true
-		tbl.cols = regColumnFit{}
+		tbl.cols = regColumnFit{hexW: tbl.cols.hexW}
 		tbl.cols.w[col] = max(tbl.valueW, 0)
 	}
 	return tbl
@@ -589,16 +592,21 @@ const (
 // layoutFlagsSection draws the RFLAGS header and strip.
 func (s *Shell) layoutFlagsSection(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
 	p := s.th.Palette
+	canEdit := snap.DebugState == app.DebugStopped && snap.HistoryCursor < 0
+	sub := "CPU Flags"
+	if canEdit {
+		sub = "Click to toggle"
+	}
 	divider := layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 		return components.HDivider(gtx, p.Border)
 	})
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.PanelHeader(gtx, s.th, config.SectionRegisters, "RFLAGS", "Decoded CPU Flags")
+			return components.PanelHeader(gtx, s.th, config.SectionRegisters, "RFLAGS", sub)
 		}),
 		divider,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return s.layoutFlagsStrip(gtx, snap.Debug.Flags, snap.DebugState == app.DebugStopped && snap.HistoryCursor < 0)
+			return s.layoutFlagsStrip(gtx, snap.Debug.Flags, canEdit)
 		}),
 		divider,
 	)
@@ -697,12 +705,24 @@ func (s *Shell) layoutBanners(gtx layout.Context, snap app.StateSnapshot) layout
 		// Why-flag-changed banner (shown when the last forward instruction changed flags)
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if len(dbg.FlagReasons) == 0 {
+				if s.idleFlagsHint {
+					return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return components.Card(gtx, s.th, p.Bg, p.Border, func(gtx layout.Context) layout.Dimensions {
+							gtx = fullWidth(gtx)
+							return layout.Inset{Top: unit.Dp(5), Bottom: unit.Dp(5), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								l := s.th.Label(config.SectionRegisters, font.Normal, "Flags update on arithmetic & comparisons. Start Debug to inspect.")
+								l.Color = p.TextMuted
+								return l.Layout(gtx)
+							})
+						})
+					})
+				}
 				return layout.Dimensions{}
 			}
 			return s.layoutFlagReasonsBanner(gtx, dbg.FlagReasons)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if len(dbg.FlagReasons) == 0 {
+			if len(dbg.FlagReasons) == 0 && !s.idleFlagsHint {
 				return layout.Dimensions{}
 			}
 			return components.HDivider(gtx, p.Border)
@@ -794,35 +814,95 @@ func (s *Shell) layoutFlagsStrip(gtx layout.Context, flags []debug.FlagEntry, ca
 	if len(flags) == 0 {
 		flags = placeholderFlagEntries
 	}
-
-	return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6), Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		children := make([]layout.Widget, 0, len(flags))
-		for i, f := range flags {
-			bit := 0
-			if f.Set {
-				bit = 1
-			}
-			label := fmt.Sprintf("%s=%d", f.Name, bit)
-			if f.Changed {
-				label = "*" + label
-			}
-			children = append(children, func(gtx layout.Context) layout.Dimensions {
-				bg, fg := p.FlagOffBg, p.FlagOffFg
-				if f.Set {
-					bg, fg = p.FlagOnBg, p.FlagOnFg
-				}
-				if f.Changed {
-					fg = p.RegChanged
-				}
-				if canEdit && i < len(s.flagBtns) {
-					return s.flagBtns[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return components.Pill(gtx, s.th, config.SectionRegisters, label, bg, fg)
-					})
-				}
-				return components.Pill(gtx, s.th, config.SectionRegisters, label, bg, fg)
-			})
+	tile := func(i int, f debug.FlagEntry, axis layout.Axis, pad unit.Dp) layout.Widget {
+		bit := "0"
+		if f.Set {
+			bit = "1"
 		}
-		return components.Flow(gtx, 3, children...)
+		// One string for both: this runs for every flag in a frame.
+		semLabel := "*" + f.Name + "=" + bit
+		if !f.Changed {
+			semLabel = semLabel[1:]
+		}
+		name := semLabel[:len(semLabel)-len("=0")]
+		return func(gtx layout.Context) layout.Dimensions {
+			bg, fg, border := p.FlagOffBg, p.FlagOffFg, p.Border
+			if f.Set {
+				bg, fg = p.FlagOnBg, p.FlagOnFg
+				border = p.Accent
+			}
+			if f.Changed {
+				fg = p.RegChanged
+				border = p.RegChanged
+			}
+			nameCol := p.TextMuted
+			if f.Set {
+				nameCol = fg
+			}
+			if f.Changed {
+				nameCol = p.RegChanged
+			}
+			drawCard := func(gtx layout.Context) layout.Dimensions {
+				dims := components.Card(gtx, s.th, bg, border, func(gtx layout.Context) layout.Dimensions {
+					gtx = fullWidth(gtx)
+					return layout.Inset{Top: pad, Bottom: pad, Left: unit.Dp(3), Right: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: axis, Alignment: layout.Middle, Spacing: layout.SpaceAround}.Layout(gtx,
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								l := s.th.Label(config.SectionRegisters, font.SemiBold, name)
+								l.Alignment = text.Middle
+								l.TextSize = max(s.th.Section(config.SectionRegisters).Size*0.85, 9)
+								l.LineHeight = l.TextSize * 1.15
+								l.Color = nameCol
+								l.MaxLines = 1
+								return l.Layout(gtx)
+							}),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								l := s.th.Label(config.SectionRegisters, font.Bold, bit)
+								l.Alignment = text.Middle
+								l.Color = fg
+								l.MaxLines = 1
+								return l.Layout(gtx)
+							}),
+						)
+					})
+				})
+				if canEdit && i < len(s.flagBtns) && gtx.Focused(&s.flagBtns[i]) {
+					strokeInsetRect(gtx.Ops, dims.Size, max(gtx.Dp(s.th.FocusRingWidth), 1), p.FocusRing)
+				}
+				defer clip.Rect{Max: dims.Size}.Push(gtx.Ops).Pop()
+				semantic.LabelOp(semLabel).Add(gtx.Ops)
+				return dims
+			}
+			if canEdit && i < len(s.flagBtns) {
+				return s.flagBtns[i].Layout(gtx, drawCard)
+			}
+			return drawCard(gtx)
+		}
+	}
+
+	return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		if gtx.Constraints.Max.X < gtx.Dp(unit.Dp(240)) {
+			tileW := max((gtx.Constraints.Max.X-3*gtx.Dp(4))/4, 0) // four in a row
+			var buf [12]layout.Widget
+			children := buf[:0]
+			for i, f := range flags {
+				w := tile(i, f, layout.Horizontal, 2)
+				children = append(children, func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Max.X = tileW
+					return w(gtx)
+				})
+			}
+			return components.Flow(gtx, 4, children...)
+		}
+		var buf [16]layout.FlexChild
+		items := buf[:0]
+		for i, f := range flags {
+			if i > 0 {
+				items = append(items, layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout))
+			}
+			items = append(items, layout.Flexed(1, tile(i, f, layout.Vertical, 4)))
+		}
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, items...)
 	})
 }
 
@@ -1110,7 +1190,7 @@ func (s *Shell) registerTable(gtx layout.Context, snap app.StateSnapshot) regist
 		nameW:            gtx.Dp(unit.Dp(float32(s.th.Section(config.SectionRegisters).Size) * 3.6)),
 		zebra:            snap.ZebraRows,
 		showBinaryToggle: s.binaryContextAvailable(snap) && s.binaryDock.showCPU,
-		canEdit: snap.DebugState == app.DebugStopped && snap.HistoryCursor < 0,
+		canEdit:          snap.DebugState == app.DebugStopped && snap.HistoryCursor < 0,
 	}
 	if snap.DebugState == app.DebugStopped || snap.HistoryCursor >= 0 {
 		tbl.stop = liveStopKey{snap.StopSeq, snap.HistoryCursor}
@@ -1234,17 +1314,13 @@ func (s *Shell) layoutRegistersHeader(gtx layout.Context, tbl registerTable) lay
 
 func (s *Shell) layoutRegistersTitle(gtx layout.Context, tbl registerTable) layout.Dimensions {
 	p := s.th.Palette
-	chip := func(col int) layout.Widget {
+	seg := func(col int) layout.Widget {
 		return func(gtx layout.Context) layout.Dimensions {
 			shown := !s.regCols.hidden[col]
 			if one, ok := s.regCols.one(); ok && tbl.compact {
 				shown = col == one
 			}
-			accent := p.TextMuted
-			if shown {
-				accent = p.Accent
-			}
-			return components.CompactButton(gtx, s.th, config.SectionRegisters, &s.regCols.btns[col], regColumnModes[col].String(), accent, shown)
+			return components.SegmentedItem(gtx, s.th, config.SectionRegisters, &s.regCols.btns[col], regColumnModes[col].String(), shown, true)
 		}
 	}
 	return layout.Background{}.Layout(gtx,
@@ -1256,14 +1332,16 @@ func (s *Shell) layoutRegistersTitle(gtx layout.Context, tbl registerTable) layo
 			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(10), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						return components.Flow(gtx, 4,
+						return components.Flow(gtx, 6,
 							func(gtx layout.Context) layout.Dimensions {
 								l := s.th.Label(config.SectionRegisters, font.Bold, "REGISTERS")
 								l.Color = p.TextMuted
 								l.MaxLines = 1
 								return l.Layout(gtx)
 							},
-							chip(0), chip(1), chip(2),
+							func(gtx layout.Context) layout.Dimensions {
+								return components.SegmentedGroup(gtx, s.th, seg(0), seg(1), seg(2))
+							},
 						)
 					}),
 					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
@@ -1276,7 +1354,7 @@ func (s *Shell) layoutRegistersTitle(gtx layout.Context, tbl registerTable) layo
 						})
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.CompactButton(gtx, s.th, config.SectionRegisters, &s.btnRegCopy, "Copy", p.Text, false)
+						return components.CompactIconButton(gtx, s.th, config.SectionRegisters, &s.btnRegCopy, components.IconCopy, "Copy", p.TextMuted, false)
 					}),
 				)
 			})
@@ -1295,8 +1373,21 @@ func tabIndex(tabs []inspectorTabItem, t inspectorTab) int {
 	return slices.IndexFunc(tabs, func(it inspectorTabItem) bool { return it.tab == t })
 }
 
+// inspectorTabsWidth measures the strip with every tab in tabs.
+func (s *Shell) inspectorTabsWidth(gtx layout.Context, tabs []inspectorTabItem) int {
+	defer op.Record(gtx.Ops).Stop()
+	gtx = gtx.Disabled()
+	gtx.Constraints = layout.Constraints{Max: image.Pt(1<<20, gtx.Constraints.Max.Y)}
+	width := 0
+	for _, t := range tabs {
+		width += components.StripTab(gtx, s.th, config.SectionStack, t.btn, t.label, s.activeInspectorTab == t.tab).Size.X + gtx.Dp(1)
+	}
+	return width
+}
+
 func (s *Shell) layoutInspectorTabBar(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
 	inlineDisasmPlace := s.activeInspectorTab == inspectorTabDisasm && gtx.Constraints.Max.X >= gtx.Dp(400)
+	narrow := gtx.Constraints.Max.X < gtx.Dp(220) // no room for both More and a tab
 	p := s.th.Palette
 	s.inspectorLabels.sync(snap, s.activeInspectorTab)
 	lbls := &s.inspectorLabels
@@ -1352,6 +1443,7 @@ func (s *Shell) layoutInspectorTabBar(gtx layout.Context, snap app.StateSnapshot
 	if s.btnTabsRight.Clicked(gtx) {
 		s.inspectorTabs.ScrollTo(min(pos.First+page, len(tabs)-1))
 	}
+	arrowsW := 0
 	// While any pinned tab is hidden both arrows stay, so the strip has one width and an
 	// arrow keeps the focus at the end it scrolls to. There it is only muted.
 	arrow := func(btn *widget.Clickable, icon components.IconID, name string, hidden *bool) layout.FlexChild {
@@ -1363,7 +1455,9 @@ func (s *Shell) layoutInspectorTabBar(gtx layout.Context, snap app.StateSnapshot
 			if *hidden {
 				fg = p.Text
 			}
-			return components.CompactIconButton(gtx, s.th, config.SectionStack, btn, icon, name, fg, false)
+			dims := components.CompactIconButton(gtx, s.th, config.SectionStack, btn, icon, name, fg, false)
+			arrowsW = 2 * dims.Size.X
+			return dims
 		})
 	}
 	overflowActive := isOverflowInspectorTab(s.activeInspectorTab)
@@ -1377,14 +1471,14 @@ func (s *Shell) layoutInspectorTabBar(gtx layout.Context, snap app.StateSnapshot
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			gtx = fullWidth(gtx)
-			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(4), Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					arrow(&s.btnTabsLeft, components.IconChevronLeft, "Earlier tabs", &s.tabsHiddenLeft),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						dims := s.inspectorTabs.Layout(gtx, len(tabs), func(gtx layout.Context, i int) layout.Dimensions {
 							t := tabs[i]
-							return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return components.CompactButton(gtx, s.th, config.SectionStack, t.btn, t.label, p.Accent, s.activeInspectorTab == t.tab)
+							return layout.Inset{Right: unit.Dp(1)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return components.StripTab(gtx, s.th, config.SectionStack, t.btn, t.label, s.activeInspectorTab == t.tab)
 							})
 						})
 						if width := gtx.Constraints.Max.X; s.activeInspectorTab != s.tabsShown || width != s.tabsWidth {
@@ -1402,6 +1496,13 @@ func (s *Shell) layoutInspectorTabBar(gtx layout.Context, snap app.StateSnapshot
 						pos := s.inspectorTabs.Position
 						left := pos.First > 0 || pos.Offset > 0
 						right := pos.First+pos.Count < len(tabs) || pos.OffsetLast < 0
+						// The arrows take room themselves: without them all may fit.
+						if s.tabsHiddenLeft || s.tabsHiddenRight {
+							if total := s.inspectorTabsWidth(gtx, tabs); total <= gtx.Constraints.Max.X+arrowsW {
+								left, right = false, false
+								s.inspectorTabs.ScrollTo(0)
+							}
+						}
 						if left != s.tabsHiddenLeft || right != s.tabsHiddenRight {
 							s.tabsHiddenLeft, s.tabsHiddenRight = left, right
 							gtx.Execute(op.InvalidateCmd{})
@@ -1411,6 +1512,9 @@ func (s *Shell) layoutInspectorTabBar(gtx layout.Context, snap app.StateSnapshot
 					arrow(&s.btnTabsRight, components.IconChevronRight, "More tabs", &s.tabsHiddenRight),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return layout.Inset{Left: unit.Dp(2), Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							if narrow && !overflowActive {
+								return components.CompactIconButton(gtx, s.th, config.SectionStack, &s.btnTabMore, components.IconTreeExpanded, lbls.moreLabel, moreAccent, false)
+							}
 							return components.CompactMenuButton(gtx, s.th, config.SectionStack, &s.btnTabMore, lbls.moreLabel, moreAccent, overflowActive)
 						})
 					}),
@@ -1423,7 +1527,7 @@ func (s *Shell) layoutInspectorTabBar(gtx layout.Context, snap app.StateSnapshot
 						})
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.CompactButton(gtx, s.th, config.SectionStack, &s.btnSubCopy, "Copy", p.Text, false)
+						return components.CompactIconButton(gtx, s.th, config.SectionStack, &s.btnSubCopy, components.IconCopy, "Copy", p.TextMuted, false)
 					}),
 				)
 			})

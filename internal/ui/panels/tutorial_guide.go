@@ -23,7 +23,8 @@ const tutorialDecorationSource = "asm-tutorial"
 // learnLayout tracks saved split ratios and user overrides while a lesson is active.
 type learnLayout struct {
 	active         bool
-	savedExplorer  float32
+	savedExplorer  float32 // before Learn widened the sidebar, 0 if it did not
+	wideExplorer   float32
 	savedEditor    float32
 	savedInspector float32
 	editorDragged  bool
@@ -33,11 +34,17 @@ type learnLayout struct {
 
 func (s *Shell) syncLearnLayout(snap app.StateSnapshot) {
 	ll := &s.learnLayout
+	if ll.savedExplorer != 0 && s.explorer.activeTab != explorerTabLearn {
+		// A ratio other than the one Learn set is one the user dragged.
+		if s.explorerSplit.Ratio == ll.wideExplorer {
+			s.explorerSplit.Ratio = ll.savedExplorer
+		}
+		ll.savedExplorer = 0
+	}
 	tut := s.shownTutorial(snap)
 	active := tut != nil && tut.Active != nil
 	if active && !ll.active {
 		ll.active = true
-		ll.savedExplorer = s.explorerSplit.Ratio
 		ll.savedEditor = s.editorSplit.Ratio
 		ll.savedInspector = s.inspectorSplit.Ratio
 		ll.editorDragged = false
@@ -77,9 +84,6 @@ func (s *Shell) syncLearnLayout(snap app.StateSnapshot) {
 	if !ll.inspDragged && !s.regSplit.dragged {
 		s.inspectorSplit.Ratio = ll.savedInspector
 		s.regSplit.base = ll.savedInspector
-	}
-	if s.explorer.activeTab != explorerTabLearn {
-		s.explorerSplit.Ratio = ll.savedExplorer
 	}
 	ll.active = false
 	ll.lastTarget = ""
@@ -293,7 +297,11 @@ func (s *Shell) shownTutorial(snap app.StateSnapshot) *app.TutorialState {
 // openLearn shows the Learn tab, wide enough to read a lesson in.
 func (s *Shell) openLearn() {
 	s.explorer.OpenLearn()
-	s.explorerSplit.Ratio = max(s.explorerSplit.Ratio, 0.30)
+	if ll := &s.learnLayout; ll.savedExplorer == 0 {
+		ll.savedExplorer = s.explorerSplit.Ratio
+		s.explorerSplit.Ratio = max(s.explorerSplit.Ratio, 0.30)
+		ll.wideExplorer = s.explorerSplit.Ratio
+	}
 }
 
 // runLessonCommand runs a command on the active lesson and brings the lesson on

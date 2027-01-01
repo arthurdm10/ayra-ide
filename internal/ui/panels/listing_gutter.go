@@ -27,7 +27,7 @@ const (
 	// listingReserve digit widths to the other gutters and the source. It is
 	// hidden when not even listingMinBytes of a longer run fit.
 	listingShare    = 3
-	listingReserve  = 32
+	listingReserve  = 33
 	listingMinBytes = 3
 
 	listingOldMark = '~' // before the bytes of a text that changed since its build

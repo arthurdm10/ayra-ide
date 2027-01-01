@@ -1071,12 +1071,12 @@ func TestShellSyntaxFlavorIndicator(t *testing.T) {
 	render()
 	require.Equal(t, lang.SyntaxATT, shell.syntaxFlavor, "GAS AT&T flavor")
 
-	// 3. Cycling assembler via toolbar button to NASM -> Intel while preserving workspace file text.
-	shell.btnAsm.Click()
+	// 3. Selecting NASM via segmented toolbar switcher -> Intel while preserving workspace file text.
+	shell.btnAsmSeg[1].Click()
 	render()
-	require.Equal(t, toolchain.KindNASM, ctrl.Snapshot().Assembler, "Assembler after btnAsm click")
+	require.Equal(t, toolchain.KindNASM, ctrl.Snapshot().Assembler, "Assembler after NASM segment click")
 	require.Equal(t, lang.SyntaxIntel, shell.syntaxFlavor, "NASM flavor")
-	require.Equal(t, attGAS, shell.editor.Text(), "btnAsm click should preserve workspace file text")
+	require.Equal(t, attGAS, shell.editor.Text(), "NASM segment click should preserve workspace file text")
 
 	// 4. Toolbar & status bar render cleanly with active flavor.
 	snap := ctrl.Snapshot()

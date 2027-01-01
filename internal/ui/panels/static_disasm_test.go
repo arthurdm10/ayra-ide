@@ -328,5 +328,7 @@ func TestShowEarlierCode(t *testing.T) {
 	ts.frame()
 	a := ts.ctrl.Snapshot().Analysis
 	require.Equal(t, last, a.Listing.Insns[a.Selected].Addr)
-	require.Equal(t, a.Selected-3, ts.shell.staticList.Position.First, "rows above the one that was first")
+	pos := ts.shell.staticList.Position
+	require.Less(t, pos.First, a.Selected, "rows above the one that was first")
+	require.Less(t, a.Selected, pos.First+pos.Count, "the one that was first stays in view")
 }

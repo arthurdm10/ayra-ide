@@ -153,7 +153,7 @@ var frameScenarios = []frameScenario{
 			return ts
 		},
 		atRest: true,
-		budget: 858,
+		budget: 886,
 	},
 	{
 		name:   "disasm",

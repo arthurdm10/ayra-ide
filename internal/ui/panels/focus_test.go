@@ -157,8 +157,8 @@ func TestPointerPressFocusesPanel(t *testing.T) {
 	ts := newTestShell(t, nil)
 	ts.focus(ts.shell.editor)
 
-	// Registers sits in the upper right of the default layout.
-	pos := f32.Pt(float32(ts.w)-60, 150)
+	// Registers sits in the upper right of the default layout below RFLAGS and its idle card.
+	pos := f32.Pt(float32(ts.w)-60, 240)
 	ts.router.Queue(
 		pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: pos},
 		pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: pos},

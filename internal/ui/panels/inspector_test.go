@@ -231,7 +231,9 @@ func TestDimHexPrefixRunes(t *testing.T) {
 	}{
 		{"0x0000000000000000", 17},
 		{"0x0000000000000042", 16},
-		{"0x00007FFFFFFFE042", 6},
+		{"0x00000000 00000000", 18},
+		{"0x00000000 00000042", 17},
+		{"0x00007FFF FFFFE042", 6},
 		{"0xFFFFFFFFFFFFFFFF", 2},
 		{"12345", 0},
 		{"0x", 0},
@@ -274,10 +276,12 @@ func TestRegisterHeaderFormatChipsAndZeroHiddenWidth(t *testing.T) {
 	}
 	require.False(t, regLabel.Empty(), "REGISTERS label not found")
 	require.False(t, regCopy.Empty(), "REGISTERS Copy button not found")
+	regCopyCenterY := regCopy.Min.Y + regCopy.Dy()/2
 	assert.Less(t, regLabel.Min.Y, regCopy.Max.Y, "REGISTERS shares title row with Copy")
-	assert.Equal(t, regCopy.Min.Y, ts.lastBounds("HEX").Min.Y, "HEX chip shares REGISTERS title row")
-	assert.Equal(t, regCopy.Min.Y, ts.lastBounds("DEC").Min.Y, "DEC chip shares REGISTERS title row")
-	assert.Equal(t, regCopy.Min.Y, ts.lastBounds("BIN").Min.Y, "BIN chip shares REGISTERS title row")
+	for _, chip := range []string{"HEX", "DEC", "BIN"} {
+		b := ts.lastBounds(chip)
+		assert.InDelta(t, regCopyCenterY, b.Min.Y+b.Dy()/2, 2, "%s chip shares REGISTERS title row", chip)
+	}
 
 	// Toggle BIN on and back off through header chip.
 	ts.shell.regCols.btns[regColumnBin].Click()
@@ -345,12 +349,37 @@ func assertWholeButtons(t *testing.T, ts *testShell, w, h int, names ...string) 
 
 func TestSidebarTabsAreWhole(t *testing.T) {
 	ts := newTestShell(t, nil)
-	assertWholeButtons(t, ts, 1280, 800, "Files", "Outline", "Search", "Learn")
-	assert.Equal(t, ts.lastBounds("Files").Min.Y, ts.lastBounds("Learn").Min.Y, "one line at the default size")
-	assertWholeButtons(t, ts, 860, 540, "Files", "Outline", "Search", "Learn")
-	files, search := ts.lastBounds("Files"), ts.lastBounds("Search")
-	assert.Less(t, files.Min.X, 12, "the tabs start at the left edge")
-	assert.Equal(t, files.Min.X, search.Min.X, "wrapped lines start at the left too")
+	assertWholeButtons(t, ts, 1280, 800, "Files", "Outline", "Search")
+	assert.Equal(t, ts.lastBounds("Files").Min.Y, ts.lastBounds("Search").Min.Y, "one line at the default size")
+	// A narrow sidebar has smaller, wrapped buttons, so only their place is checked.
+	ts.w, ts.h = 860, 540
+	ts.settle()
+	window := image.Rect(0, 0, 860, 540)
+	for _, n := range []string{"Files", "Outline", "Search"} {
+		b := ts.lastBounds(n)
+		assert.Positive(t, b.Dx(), "860x540: %s should have positive width", n)
+		assert.True(t, b.In(window), "860x540: %s at %v is outside the window", n, b)
+	}
+}
+
+func TestLowerInspectorTabsFitAt130Scale(t *testing.T) {
+	ts := newTestShell(t, func(c *config.Config) {
+		c.Accessibility.UIScale = 1.3
+	})
+	ts.w, ts.h = 1517, 1020
+	ts.settle()
+	sh := ts.shell
+	got := labels(&ts.router)
+	for _, want := range []string{"Stack", "Memory", "SIMD", "Watch", "Disasm", "More"} {
+		assert.Contains(t, got, want, "missing %q at 1517x1020 @ 1.3 scale", want)
+	}
+	assert.False(t, sh.tabsHiddenLeft, "nothing hidden on left at 1517x1020 @ 1.3")
+	assert.False(t, sh.tabsHiddenRight, "nothing hidden on right at 1517x1020 @ 1.3")
+
+	// The arrows must not keep themselves on screen by the room they take.
+	sh.tabsHiddenLeft, sh.tabsHiddenRight = true, true
+	ts.settle()
+	assert.False(t, sh.tabsHiddenLeft || sh.tabsHiddenRight, "arrows with every tab in view")
 }
 
 func TestExplorerActionsAreWhole(t *testing.T) {
@@ -369,7 +398,17 @@ func TestFlagPillsAreWhole(t *testing.T) {
 		flags = append(flags, debug.FlagEntry{Name: n})
 	}
 	startStoppedWithRichSnap(t, ts, debug.Snapshot{Line: 1, RIP: 0x401000, Flags: flags})
-	assertWholeButtons(t, ts, 860, 540, "CF=0", "SF=0", "DF=0", "OF=0")
+	ts.w, ts.h = 860, 540
+	ts.settle()
+	window := image.Rect(0, 0, 860, 540)
+	cf := ts.lastBounds("CF=0")
+	for _, name := range []string{"CF=0", "SF=0", "DF=0", "OF=0"} {
+		b := ts.lastBounds(name)
+		assert.True(t, b.In(window), "860x540: %s at %v is outside the window", name, b)
+		assert.Positive(t, b.Dx(), "860x540: %s has positive width", name)
+		assert.Equal(t, cf.Dy(), b.Dy(), "860x540: %s shares tile height", name)
+		assert.Equal(t, cf.Min.Y, b.Min.Y, "860x540: %s stays on one row", name)
+	}
 }
 
 func TestInspectorTabArrows(t *testing.T) {

@@ -43,6 +43,18 @@ const (
 	IconShown
 	IconHidden
 	IconNewFile
+	IconCode
+	IconBinary
+	IconLearn
+	IconSettings
+	IconFolderOpen
+	IconFileOpen
+	IconStepInto
+	IconStepOver
+	IconStepOut
+	IconRecord
+	IconCopy
+	IconInspector
 )
 
 const maxCachedIcons = 512
@@ -98,6 +110,30 @@ func iconBytes(id IconID) []byte {
 		return icons.ActionVisibilityOff
 	case IconNewFile:
 		return icons.ActionNoteAdd
+	case IconCode:
+		return icons.ActionCode
+	case IconBinary:
+		return icons.HardwareMemory
+	case IconLearn:
+		return icons.SocialSchool
+	case IconSettings:
+		return icons.ActionSettings
+	case IconFolderOpen:
+		return icons.FileFolderOpen
+	case IconFileOpen:
+		return icons.EditorInsertDriveFile
+	case IconStepInto:
+		return icons.NavigationArrowDownward
+	case IconStepOver:
+		return icons.NavigationSubdirectoryArrowRight
+	case IconStepOut:
+		return icons.NavigationArrowUpward
+	case IconRecord:
+		return icons.AVFiberManualRecord
+	case IconCopy:
+		return icons.ContentContentCopy
+	case IconInspector:
+		return icons.ActionViewColumn
 	default:
 		return icons.NavigationClose
 	}

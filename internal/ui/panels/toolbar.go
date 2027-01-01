@@ -1,20 +1,27 @@
 package panels
 
 import (
+	"image"
+	"image/color"
+	"slices"
+
 	"github.com/arthurdm10/ayra-ide/internal/app"
 	"github.com/arthurdm10/ayra-ide/internal/config"
 	"github.com/arthurdm10/ayra-ide/internal/debug"
 	"github.com/arthurdm10/ayra-ide/internal/lang"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 	"github.com/arthurdm10/ayra-ide/internal/ui/components"
-	"image"
-	"image/color"
-	"strings"
 
 	"gioui.org/font"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
 	"gioui.org/widget"
+)
+
+var (
+	assemblerKinds  = [...]toolchain.Kind{toolchain.KindGAS, toolchain.KindNASM, toolchain.KindClang}
+	assemblerLabels = [...]string{"GAS", "NASM", "Clang"}
 )
 
 func (s *Shell) layoutToolbar(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
@@ -74,9 +81,10 @@ func statusBadgeColor(p config.Palette, kind string) color.NRGBA {
 	}
 }
 
-// layoutTopRow puts the run buttons and execution state on the left and the
-// settings buttons at the right end of one line. When both do not fit, they
-// wrap as components.Flow does, in the same order.
+// layoutTopRow puts the brand, segmented assembler switcher, and run controls
+// on the left, and the execution status capsule, syntax toggle, and inspector
+// toggle at the right end of one line. When both do not fit, they wrap as
+// components.Flow does, in the same order.
 func (s *Shell) layoutTopRow(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
 	p := s.th.Palette
 	const gap = unit.Dp(6)
@@ -84,6 +92,14 @@ func (s *Shell) layoutTopRow(gtx layout.Context, snap app.StateSnapshot) layout.
 		return func(gtx layout.Context) layout.Dimensions {
 			return components.CompactButton(gtx, s.th, config.SectionMenu, btn, label, fg, filled)
 		}
+	}
+	vsep := func(gtx layout.Context) layout.Dimensions {
+		h := gtx.Sp(s.th.Section(config.SectionMenu).LineHeight)
+		return layout.Inset{Left: unit.Dp(2), Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.Y = h
+			gtx.Constraints.Max.Y = h
+			return components.VDivider(gtx, p.Border)
+		})
 	}
 
 	// Each group is laid out once and then placed: laying a button out twice to
@@ -95,9 +111,18 @@ func (s *Shell) layoutTopRow(gtx layout.Context, snap app.StateSnapshot) layout.
 		size := components.Flow(gtx, gap, children...).Size
 		return m.Stop(), size
 	}
+	seg := func(i int) layout.Widget {
+		kind := assemblerKinds[i]
+		label := assemblerLabels[i]
+		enabled := len(snap.AssemblerList) == 0 || slices.Contains(snap.AssemblerList, kind)
+		return func(gtx layout.Context) layout.Dimensions {
+			return components.SegmentedItem(gtx, s.th, config.SectionMenu, &s.btnAsmSeg[i], label, snap.Assembler == kind, enabled)
+		}
+	}
+	narrow := gtx.Constraints.Max.X < gtx.Dp(unit.Dp(620))
 	left, leftSize := group(
 		func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						px := max(gtx.Sp(s.th.Section(config.SectionMenu).LineHeight)+gtx.Dp(4), 1)
@@ -112,11 +137,24 @@ func (s *Shell) layoutTopRow(gtx layout.Context, snap app.StateSnapshot) layout.
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						l := s.th.Label(config.SectionMenu, font.Bold, "Ayra IDE")
 						l.Color = p.Text
+						l.MaxLines = 1
 						return l.Layout(gtx)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if narrow {
+							return layout.Dimensions{}
+						}
+						return layout.Inset{Left: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return components.Pill(gtx, s.th, config.SectionMenu, "x86-64", p.PanelBg, p.TextMuted)
+						})
 					}),
 				)
 			})
 		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.SegmentedGroup(gtx, s.th, seg(0), seg(1), seg(2))
+		},
+		vsep,
 		func(gtx layout.Context) layout.Dimensions {
 			return components.CompactButtonWithIcon(gtx, s.th, config.SectionMenu, &s.btnRun, components.IconPlay, s.keyLabel("Run", app.CmdRun), p.Success, snap.DebugState == app.DebugIdle)
 		},
@@ -128,25 +166,31 @@ func (s *Shell) layoutTopRow(gtx layout.Context, snap app.StateSnapshot) layout.
 			}
 			return components.CompactButtonWithIcon(gtx, s.th, config.SectionMenu, &s.btnDebug, components.IconDebug, s.keyLabel("Debug", app.CmdDebugContinue), p.Accent, false)
 		},
-		func(gtx layout.Context) layout.Dimensions {
-			if snap.StatusText == "" {
-				return layout.Dimensions{}
-			}
-			if maxW := gtx.Dp(unit.Dp(360)); gtx.Constraints.Max.X > maxW {
-				gtx.Constraints.Max.X = maxW
-			}
-			return components.Pill(gtx, s.th, config.SectionMenu, snap.StatusText, p.PanelBg, statusBadgeColor(p, snap.StatusKind))
-		},
 	)
 	flavor, intel := flavorLabel(s.syntaxFlavor, snap.DisasmFlavor)
 	syntaxFg := p.Warning
 	if intel {
 		syntaxFg = p.Accent
 	}
+	inspFg := p.TextMuted
+	if !s.inspectorHidden {
+		inspFg = p.Accent
+	}
 	right, rightSize := group(
-		button(&s.btnAsm, "ASM: "+strings.ToUpper(string(snap.Assembler)), p.Directive, false),
+		func(gtx layout.Context) layout.Dimensions {
+			if snap.StatusText == "" {
+				return layout.Dimensions{}
+			}
+			if maxW := gtx.Dp(unit.Dp(320)); gtx.Constraints.Max.X > maxW {
+				gtx.Constraints.Max.X = maxW
+			}
+			dotCol := statusBadgeColor(p, snap.StatusKind)
+			return components.PillWithDot(gtx, s.th, config.SectionMenu, snap.StatusText, p.PanelBg, p.Border, p.Text, dotCol)
+		},
 		button(&s.btnSyntax, "Syntax: "+flavor, syntaxFg, false),
-		button(&s.btnSettings, "Settings", p.Accent, s.settings.Open()),
+		func(gtx layout.Context) layout.Dimensions {
+			return components.CompactIconButton(gtx, s.th, config.SectionMenu, &s.btnToggleInspector, components.IconInspector, "Toggle Inspector", inspFg, !s.inspectorHidden)
+		},
 	)
 
 	size := image.Pt(gtx.Constraints.Max.X, max(leftSize.Y, rightSize.Y))
@@ -181,9 +225,16 @@ func (s *Shell) layoutDebugControls(gtx layout.Context, state app.DebugState, pr
 			return components.CompactButton(gtx, s.th, config.SectionMenu, btn, label, fg, filled)
 		}
 	}
-	stop := func(gtx layout.Context) layout.Dimensions {
-		return components.CompactButtonWithIcon(gtx, s.th, config.SectionMenu, &s.btnStop, components.IconStop, s.keyLabel("Stop", app.CmdDebugStop), p.Danger, false)
+	compact := gtx.Constraints.Max.X < gtx.Dp(unit.Dp(620))
+	iconBtn := func(btn *widget.Clickable, id components.IconID, label string, fg color.NRGBA, filled bool) layout.Widget {
+		if compact {
+			return button(btn, label, fg, filled)
+		}
+		return func(gtx layout.Context) layout.Dimensions {
+			return components.CompactButtonWithIcon(gtx, s.th, config.SectionMenu, btn, id, label, fg, filled)
+		}
 	}
+	stop := iconBtn(&s.btnStop, components.IconStop, s.keyLabel("Stop", app.CmdDebugStop), p.Danger, false)
 	if state != app.DebugStopped {
 		if state != app.DebugRunning && !programRunning {
 			return components.Flow(gtx, 6, stop)
@@ -193,6 +244,9 @@ func (s *Shell) layoutDebugControls(gtx layout.Context, state app.DebugState, pr
 			stop)
 	}
 	clusterDivider := func(gtx layout.Context) layout.Dimensions {
+		if compact {
+			return layout.Dimensions{}
+		}
 		h := gtx.Sp(s.th.Section(config.SectionMenu).LineHeight)
 		return layout.Inset{Left: unit.Dp(2), Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.Y = h
@@ -213,12 +267,12 @@ func (s *Shell) layoutDebugControls(gtx layout.Context, state app.DebugState, pr
 	var buf [18]layout.Widget
 	items := buf[:0]
 	items = append(items,
-		button(&s.btnContinue, s.keyLabel("Continue", app.CmdDebugContinue), p.Success, true),
+		iconBtn(&s.btnContinue, components.IconPlay, s.keyLabel("Continue", app.CmdDebugContinue), p.Success, true),
 		stop,
 		clusterDivider,
-		button(&s.btnStep, s.keyLabel("Step", app.CmdStepInto), p.Warning, false),
-		button(&s.btnNext, s.keyLabel("Next", app.CmdStepOver), p.Warning, false),
-		button(&s.btnStepOut, s.keyLabel("Out", app.CmdStepOut), outColor, false),
+		iconBtn(&s.btnStep, components.IconStepInto, s.keyLabel("Step", app.CmdStepInto), p.Warning, false),
+		iconBtn(&s.btnNext, components.IconStepOver, s.keyLabel("Next", app.CmdStepOver), p.Warning, false),
+		iconBtn(&s.btnStepOut, components.IconStepOut, s.keyLabel("Out", app.CmdStepOut), outColor, false),
 		button(&s.btnRunToCursor, s.keyLabel("To Cursor", app.CmdRunToCursor), p.Accent, false),
 		clusterDivider,
 		button(&s.btnToSyscall, "To Syscall", p.Accent, false),
@@ -233,7 +287,7 @@ func (s *Shell) layoutDebugControls(gtx layout.Context, state app.DebugState, pr
 			button(&s.btnRevNext, "←Next", revFg, false),
 			button(&s.btnRevCont, "←Cont", revFg, false),
 		)
-	} else {
+	} else if gtx.Constraints.Max.X >= gtx.Dp(1240) { // not worth a second row
 		items = append(items, func(gtx layout.Context) layout.Dimensions {
 			l := s.th.Label(config.SectionMenu, font.Normal, "Start Rec to step back")
 			l.Color = p.TextMuted
@@ -268,6 +322,6 @@ func (s *Shell) recordButton(rec debug.RecordStatus) layout.Widget {
 		label = "Replay"
 	}
 	return func(gtx layout.Context) layout.Dimensions {
-		return components.CompactButton(gtx, s.th, config.SectionMenu, &s.btnRecord, label, s.th.Palette.Danger, rec.Mode == debug.RecordFull || rec.Mode == debug.RecordReplay)
+		return components.CompactButtonWithIcon(gtx, s.th, config.SectionMenu, &s.btnRecord, components.IconRecord, label, s.th.Palette.Danger, rec.Mode == debug.RecordFull || rec.Mode == debug.RecordReplay)
 	}
 }
