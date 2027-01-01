@@ -485,7 +485,10 @@ func (s *Shell) layoutStaticHeader(gtx layout.Context, a app.Analysis, info stri
 	return layout.Inset{Top: unit.Dp(3), Bottom: unit.Dp(3), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		if inlineViews {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(text(font.Bold, a.Name, false)),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Max.X /= 4 // a long name leaves room for the tabs and buttons
+					return text(font.Bold, a.Name, false)(gtx)
+				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					if info == "" {
 						return layout.Dimensions{}

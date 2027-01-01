@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"gioui.org/io/input"
@@ -115,6 +116,19 @@ func TestEditorHeaderInANarrowPane(t *testing.T) {
 		assert.GreaterOrEqual(t, x, width*2/5, "%s takes the room of the tabs", want)
 		assert.Less(t, x, width-20, want)
 	}
+}
+
+func TestStaticHeaderWithALongName(t *testing.T) {
+	ts := mainDisasm(t)
+	a := ts.ctrl.Snapshot().Analysis
+	a.Name = strings.Repeat("long-name-", 10)
+	const width = 700
+	var router input.Router
+	var ops op.Ops
+	ts.shell.layoutStaticHeader(newTestLayoutContext(&ops, &router, width, 100), a, "20 instructions", true)
+	router.Frame(&ops)
+	assert.Less(t, labelStart(t, &router, "Listing"), width/2)
+	assert.Less(t, labelStart(t, &router, "Close binary"), width-10)
 }
 
 // labelStart returns the left edge of a label.

@@ -241,6 +241,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 - `Tab` did not leave the control-flow graph in the main panel.
+- A long binary name pushed the view tabs and the close button out of the disassembly header.
 - At high zoom, a slightly taller window could show fewer register or memory rows, or none, in the inspector.
 - Following a jump in a short disassembly pane could leave its destination out of view.
 - The console input field ran past the right edge of the window.
