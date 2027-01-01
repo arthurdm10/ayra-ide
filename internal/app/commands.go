@@ -79,6 +79,7 @@ const (
 	CmdFocusHistory     CommandID = "focus.history"
 	CmdFocusTrace       CommandID = "focus.trace"
 	CmdFocusVMMap       CommandID = "focus.vmmap"
+	CmdFocusScreen      CommandID = "focus.screen"
 	CmdCycleSIMDFormat  CommandID = "simd.cycleFormat"
 	CmdCopySIMD         CommandID = "simd.copy"
 
@@ -203,6 +204,7 @@ var commands = []Command{
 	{CmdFocusHistory, "Focus History", ""},
 	{CmdFocusTrace, "Focus Trace", ""},
 	{CmdFocusVMMap, "Focus Memory Map (vmmap)", ""},
+	{CmdFocusScreen, "Focus Screen of the Machine", ""},
 	{CmdCycleSIMDFormat, "Cycle SIMD Lane Format", ""},
 	{CmdCopySIMD, "Copy SIMD Registers as Text", ""},
 	{CmdPalette, "Command Palette", "Ctrl+Shift+P"},

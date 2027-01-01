@@ -50,7 +50,9 @@ func TestQEMUProject(t *testing.T) {
 	logs := func() string { return strings.Join(c.Snapshot().Logs, "\n") }
 	answer := func() {
 		t.Helper()
-		waitUntil(t, 15*time.Second, "the text", func() bool { return strings.Contains(logs(), "│ Hello from the boot sector\n") || strings.HasSuffix(logs(), "│ Hello from the boot sector") })
+		waitUntil(t, 15*time.Second, "the text", func() bool {
+			return strings.Contains(logs(), "│ Hello from the boot sector\n") || strings.HasSuffix(logs(), "│ Hello from the boot sector")
+		})
 		time.Sleep(200 * time.Millisecond) // the BIOS drops keys typed before it polls the port
 		require.NoError(t, c.SendConsoleInput(""))
 		waitUntil(t, 15*time.Second, "the end: "+logs(), func() bool { return strings.HasPrefix(c.Snapshot().StatusText, "Machine stopped") })

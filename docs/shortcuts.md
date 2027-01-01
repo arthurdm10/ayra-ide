@@ -77,6 +77,7 @@ Shortcuts work wherever focus is, except that the `gdb` preset's letters act onl
 | — | — | Focus History | `focus.history` |
 | — | — | Focus Trace | `focus.trace` |
 | — | — | Focus Memory Map (vmmap) | `focus.vmmap` |
+| — | — | Focus Screen of the Machine | `focus.screen` |
 | — | — | Cycle SIMD Lane Format | `simd.cycleFormat` |
 | — | — | Copy SIMD Registers as Text | `simd.copy` |
 | `Ctrl+Shift+P` | `Ctrl+Shift+A` | Command Palette | `palette.open` |

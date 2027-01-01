@@ -35,10 +35,11 @@ const (
 	inspectorTabTrace
 	inspectorTabHistory
 	inspectorTabVMMap
+	inspectorTabScreen
 )
 
 func isOverflowInspectorTab(t inspectorTab) bool {
-	return t == inspectorTabTrace || t == inspectorTabHistory || t == inspectorTabVMMap
+	return t == inspectorTabTrace || t == inspectorTabHistory || t == inspectorTabVMMap || t == inspectorTabScreen
 }
 
 type inspectorTabLabels struct {
@@ -92,6 +93,8 @@ func (c *inspectorTabLabels) sync(snap app.StateSnapshot, active inspectorTab) {
 		c.moreLabel = c.historyLabel
 	case inspectorTabVMMap:
 		c.moreLabel = c.vmmapLabel
+	case inspectorTabScreen:
+		c.moreLabel = "Screen"
 	default:
 		if act := tc + hc; act > 0 {
 			c.moreLabel = fmt.Sprintf("More (%d)", act)
@@ -212,6 +215,8 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 								list = &s.watchList
 							case inspectorTabVMMap:
 								list = &s.vmmapList
+							case inspectorTabScreen:
+								list = &s.screenList
 							case inspectorTabHistory:
 								list = &s.historyList
 							case inspectorTabTrace:
@@ -244,6 +249,8 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 											return s.layoutWatchTab(gtx, snap)
 										case inspectorTabVMMap:
 											return s.layoutVMMap(gtx, dbg.VMMap, snap.ZebraRows)
+										case inspectorTabScreen:
+											return s.layoutScreen(gtx, dbg.Machine)
 										case inspectorTabHistory:
 											return s.layoutHistory(gtx, snap)
 										case inspectorTabTrace:
@@ -581,6 +588,12 @@ func (s *Shell) layoutBanners(gtx layout.Context, snap app.StateSnapshot) layout
 	p := s.th.Palette
 	dbg := snap.Debug
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if dbg.Machine == nil {
+				return layout.Dimensions{}
+			}
+			return s.layoutCPU(gtx, dbg.Machine)
+		}),
 		// Branch Explainer banner (shown only when stopped on a conditional jump)
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if dbg.Branch == nil {
@@ -1364,6 +1377,8 @@ func (s *Shell) layoutInspectorTabBar(gtx layout.Context, snap app.StateSnapshot
 			s.activeInspectorTab = inspectorTabHistory
 		case "vmmap":
 			s.activeInspectorTab = inspectorTabVMMap
+		case "screen":
+			s.activeInspectorTab = inspectorTabScreen
 		}
 		gtx.Execute(op.InvalidateCmd{})
 	}
@@ -1377,11 +1392,15 @@ func (s *Shell) layoutInspectorTabBar(gtx layout.Context, snap app.StateSnapshot
 				}
 				return base
 			}
-			s.inspectorMoreMenu.Show(image.Point{}, []components.MenuItem{
+			items := []components.MenuItem{
 				{ID: "trace", Label: itemLabel(inspectorTabTrace, lbls.traceLabel)},
 				{ID: "history", Label: itemLabel(inspectorTabHistory, lbls.historyLabel)},
 				{ID: "vmmap", Label: itemLabel(inspectorTabVMMap, lbls.vmmapLabel)},
-			})
+			}
+			if snap.Debug.Machine != nil {
+				items = append(items, components.MenuItem{ID: "screen", Label: itemLabel(inspectorTabScreen, "Screen")})
+			}
+			s.inspectorMoreMenu.Show(image.Point{}, items)
 		}
 	}
 

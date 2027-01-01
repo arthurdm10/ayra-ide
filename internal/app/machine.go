@@ -4,7 +4,10 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+
+	"golang.org/x/text/encoding/charmap"
 
 	"github.com/arthurdm10/ayra-ide/internal/debug"
 	"github.com/arthurdm10/ayra-ide/internal/toolchain"
@@ -101,4 +104,43 @@ func (f *escapeFilter) strip(b []byte) []byte {
 		}
 	}
 	return out
+}
+
+// lowGlyphs is what a text screen shows for the codes 0 to 31.
+var lowGlyphs = []rune(" ☺☻♥♦♣♠•◘○◙♂♀♪♫☼►◄↕‼¶§▬↨↑↓→←∟↔▲▼")
+
+// ScreenLines returns the text of a machine's screen (debug.MachineState.Screen),
+// one string per row without the spaces at its end, or nil without cells.
+func ScreenLines(cells []uint16) []string {
+	if len(cells) == 0 {
+		return nil
+	}
+	lines := make([]string, 0, debug.ScreenRows)
+	for row := range slices.Chunk(cells, debug.ScreenCols) {
+		var b strings.Builder
+		for _, cell := range row {
+			switch ch := byte(cell); {
+			case ch < ' ':
+				b.WriteRune(lowGlyphs[ch])
+			case ch == 0x7f:
+				b.WriteRune('⌂')
+			default:
+				b.WriteRune(charmap.CodePage437.DecodeByte(ch))
+			}
+		}
+		lines = append(lines, strings.TrimRight(b.String(), " "))
+	}
+	return lines
+}
+
+// StackPointer returns the name of the stack pointer and the size of a slot for
+// debug.Snapshot.WordSize.
+func StackPointer(wordSize int) (name string, size uint64) {
+	switch wordSize {
+	case 2:
+		return "sp", 2
+	case 4:
+		return "esp", 4
+	}
+	return "rsp", 8
 }

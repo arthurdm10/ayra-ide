@@ -2,6 +2,7 @@ package panels
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/arthurdm10/ayra-ide/internal/app"
 
@@ -114,6 +115,10 @@ func (s *Shell) copyInspector(gtx layout.Context, snap app.StateSnapshot) {
 		s.copyText(gtx, "watched values and watchpoints", app.FormatValuesText(snap.Values)+app.FormatWatchpointsText(snap.Watchpoints))
 	case inspectorTabVMMap:
 		s.copyText(gtx, "virtual memory map", app.FormatVMMapText(snap.Debug.VMMap))
+	case inspectorTabScreen:
+		if m := snap.Debug.Machine; m != nil {
+			s.copyText(gtx, "text screen", strings.Join(app.ScreenLines(m.Screen), "\n")+"\n")
+		}
 	case inspectorTabHistory:
 		s.copyText(gtx, "stop history", app.FormatHistoryText(snap.History))
 	case inspectorTabTrace:

@@ -115,6 +115,21 @@ var frameScenarios = []frameScenario{
 		budget: 991,
 	},
 	{
+		// A machine in 16-bit code, with its text screen.
+		name: "debug-machine",
+		setup: func(tb testing.TB) *testShell {
+			ts := newTestShell(tb, nil)
+			startStoppedWithRichSnap(tb, ts, machineSnap())
+			ts.shell.activeInspectorTab = inspectorTabScreen
+			ts.settle()
+			require.Contains(tb, labels(&ts.router), "16-bit real")
+			require.Contains(tb, labels(&ts.router), "Hello")
+			return ts
+		},
+		atRest: true,
+		budget: 999,
+	},
+	{
 		// The banner of a syscall, a preview in every row, and a card.
 		name: "debug-explained",
 		setup: func(tb testing.TB) *testShell {

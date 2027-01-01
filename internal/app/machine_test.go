@@ -127,3 +127,17 @@ func TestEscapeFilter(t *testing.T) {
 		assert.Equal(t, "abcd\r\ne", out.String(), "in reads of %d", size)
 	}
 }
+
+func TestScreenLines(t *testing.T) {
+	cells := make([]uint16, debug.ScreenRows*debug.ScreenCols)
+	for i, ch := range []byte{'A', 0, 0xb0, 1, 0x7f, 0x82, ' '} {
+		cells[i] = 0x1f00 | uint16(ch)
+	}
+	cells[len(cells)-1] = 'z'
+	lines := ScreenLines(cells)
+	require.Len(t, lines, debug.ScreenRows)
+	assert.Equal(t, "A ░☺⌂é", lines[0], "code page 437, without the colors and the spaces at the end")
+	assert.Empty(t, lines[1])
+	assert.Equal(t, strings.Repeat(" ", debug.ScreenCols-1)+"z", lines[debug.ScreenRows-1])
+	assert.Nil(t, ScreenLines(nil))
+}
