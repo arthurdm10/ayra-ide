@@ -408,8 +408,12 @@ func (s *Shell) layoutBreakpointCard(gtx layout.Context, i int, item *debugBPRow
 		return dims
 	}
 	return layout.Inset{Bottom: unit.Dp(3), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return components.Card(gtx, s.th, p.Bg, p.Border, func(gtx layout.Context) layout.Dimensions {
+		dims := components.Card(gtx, s.th, p.Bg, p.Border, func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(7), Right: unit.Dp(4)}.Layout(gtx, content)
 		})
+		if gtx.Focused(&ds.bpRevealBtns[i]) {
+			strokeInsetRect(gtx.Ops, dims.Size, max(gtx.Dp(s.th.FocusRingWidth), 1), p.FocusRing)
+		}
+		return dims
 	})
 }
