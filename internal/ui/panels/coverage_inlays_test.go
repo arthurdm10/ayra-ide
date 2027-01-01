@@ -1,6 +1,7 @@
 package panels
 
 import (
+	"github.com/arthurdm10/ayra-ide/internal/debug"
 	"image"
 	"strings"
 	"testing"
@@ -150,4 +151,10 @@ func TestInlayCoversTheComment(t *testing.T) {
 func TestFirstEntry(t *testing.T) {
 	assert.Equal(t, "← RAX=0x1", firstEntry("← RAX=0x1"))
 	assert.Equal(t, "← RAX=0x1…", firstEntry("← RAX=0x1 ZF=1"))
+}
+
+func TestChangedValues(t *testing.T) {
+	assert.False(t, changedValues(&debug.Snapshot{Registers: []debug.RegisterEntry{{Name: "RIP", Changed: true}, {Name: "RAX"}}}), "RIP always changes")
+	assert.True(t, changedValues(&debug.Snapshot{Registers: []debug.RegisterEntry{{Name: "RAX", Changed: true}}}))
+	assert.True(t, changedValues(&debug.Snapshot{Flags: []debug.FlagEntry{{Name: "ZF", Changed: true}}}))
 }

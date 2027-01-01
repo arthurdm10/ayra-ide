@@ -151,8 +151,7 @@ func TestToolbarButtonsRouteThroughDispatch(t *testing.T) {
 	}
 	frame()
 	before := two.Snapshot().Assembler
-	shell.btnAsmSeg[1].Click()
-	frame()
+	chooseAssembler(shell, &router, frame, 1)
 	assert.NotEqual(t, before, two.Snapshot().Assembler, "assembler button left the assembler")
 }
 

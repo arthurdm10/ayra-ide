@@ -4,6 +4,7 @@ import (
 	"image"
 	"image/color"
 	"slices"
+	"time"
 
 	"github.com/arthurdm10/ayra-ide/internal/app"
 	"github.com/arthurdm10/ayra-ide/internal/config"
@@ -19,14 +20,37 @@ import (
 	"gioui.org/widget"
 )
 
-var (
-	assemblerKinds  = [...]toolchain.Kind{toolchain.KindGAS, toolchain.KindNASM, toolchain.KindClang}
-	assemblerLabels = [...]string{"GAS", "NASM", "Clang"}
-)
+var assemblers = [...]struct {
+	kind  toolchain.Kind
+	label string
+}{{toolchain.KindGAS, "GAS"}, {toolchain.KindNASM, "NASM"}, {toolchain.KindClang, "Clang"}}
+
+// assemblerOption returns the choice that stands for kind.
+func assemblerOption(kind toolchain.Kind) components.Option {
+	for _, a := range assemblers {
+		if a.kind == kind {
+			return components.Option{Value: string(a.kind), Label: a.label}
+		}
+	}
+	return components.Option{Value: string(kind), Label: string(kind)}
+}
+
+// assemblerOptions lists the assemblers to choose from: those found, or all of
+// them while none is known.
+func assemblerOptions(found []toolchain.Kind) []components.Option {
+	var out []components.Option
+	for _, a := range assemblers {
+		if len(found) == 0 || slices.Contains(found, a.kind) {
+			out = append(out, assemblerOption(a.kind))
+		}
+	}
+	return out
+}
 
 func (s *Shell) layoutToolbar(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
 	p := s.th.Palette
 
+	controlsPlaced := false
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Background{}.Layout(gtx,
@@ -36,13 +60,15 @@ func (s *Shell) layoutToolbar(gtx layout.Context, snap app.StateSnapshot) layout
 				func(gtx layout.Context) layout.Dimensions {
 					gtx = fullWidth(gtx)
 					return layout.Inset{Top: unit.Dp(7), Bottom: unit.Dp(7), Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return s.layoutTopRow(gtx, snap)
+						var dims layout.Dimensions
+						dims, controlsPlaced = s.layoutTopRow(gtx, snap)
+						return dims
 					})
 				},
 			)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if snap.DebugState == app.DebugIdle && !snap.ProgramRunning && !snap.TestsRunning {
+			if controlsPlaced || !hasDebugControls(snap) {
 				return layout.Dimensions{}
 			}
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -57,7 +83,7 @@ func (s *Shell) layoutToolbar(gtx layout.Context, snap app.StateSnapshot) layout
 						func(gtx layout.Context) layout.Dimensions {
 							gtx = fullWidth(gtx)
 							return layout.Inset{Top: unit.Dp(5), Bottom: unit.Dp(5), Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return s.layoutDebugControls(gtx, snap.DebugState, snap.ProgramRunning, snap.TestsRunning, snap.SyscallCatch, snap.Debug.StepOut, snap.RecordStatus)
+								return s.layoutDebugControls(gtx, snap, false)
 							})
 						},
 					)
@@ -81,11 +107,16 @@ func statusBadgeColor(p config.Palette, kind string) color.NRGBA {
 	}
 }
 
-// layoutTopRow puts the brand, segmented assembler switcher, and run controls
+// toolTipDelay is how long the pointer rests on a button before its tip shows.
+const toolTipDelay = 400 * time.Millisecond
+
+// layoutTopRow puts the brand, assembler menu, and run controls
 // on the left, and the execution status capsule, syntax toggle, and inspector
 // toggle at the right end of one line. When both do not fit, they wrap as
-// components.Flow does, in the same order.
-func (s *Shell) layoutTopRow(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
+// components.Flow does, in the same order. The debug controls go between the two
+// when they fit there, if need be as icons; placed is false when they need a row
+// of their own.
+func (s *Shell) layoutTopRow(gtx layout.Context, snap app.StateSnapshot) (dims layout.Dimensions, placed bool) {
 	p := s.th.Palette
 	const gap = unit.Dp(6)
 	button := func(btn *widget.Clickable, label string, fg color.NRGBA, filled bool) layout.Widget {
@@ -111,14 +142,6 @@ func (s *Shell) layoutTopRow(gtx layout.Context, snap app.StateSnapshot) layout.
 		size := components.Flow(gtx, gap, children...).Size
 		return m.Stop(), size
 	}
-	seg := func(i int) layout.Widget {
-		kind := assemblerKinds[i]
-		label := assemblerLabels[i]
-		enabled := len(snap.AssemblerList) == 0 || slices.Contains(snap.AssemblerList, kind)
-		return func(gtx layout.Context) layout.Dimensions {
-			return components.SegmentedItem(gtx, s.th, config.SectionMenu, &s.btnAsmSeg[i], label, snap.Assembler == kind, enabled)
-		}
-	}
 	narrow := gtx.Constraints.Max.X < gtx.Dp(unit.Dp(620))
 	left, leftSize := group(
 		func(gtx layout.Context) layout.Dimensions {
@@ -141,7 +164,7 @@ func (s *Shell) layoutTopRow(gtx layout.Context, snap app.StateSnapshot) layout.
 						return l.Layout(gtx)
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						if narrow {
+						if narrow || hasDebugControls(snap) {
 							return layout.Dimensions{}
 						}
 						return layout.Inset{Left: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -152,11 +175,20 @@ func (s *Shell) layoutTopRow(gtx layout.Context, snap app.StateSnapshot) layout.
 			})
 		},
 		func(gtx layout.Context) layout.Dimensions {
-			return components.SegmentedGroup(gtx, s.th, seg(0), seg(1), seg(2))
+			if s.modalOpen(snap) {
+				s.asmMenu.Close() // its list would cover the dialog
+			}
+			// The longest name, a check mark and the padding, at any font size.
+			s.asmMenu.Width = unit.Dp(6.8 * s.th.Section(config.SectionMenu).Size)
+			room := components.Room{Below: gtx.Constraints.Max.Y - gtx.Dp(40)}
+			return s.asmMenu.Layout(gtx, s.th, config.SectionMenu, assemblerOption(snap.Assembler), room)
 		},
 		vsep,
 		func(gtx layout.Context) layout.Dimensions {
-			return components.CompactButtonWithIcon(gtx, s.th, config.SectionMenu, &s.btnRun, components.IconPlay, s.keyLabel("Run", app.CmdRun), p.Success, snap.DebugState == app.DebugIdle)
+			if snap.DebugState != app.DebugIdle {
+				return layout.Dimensions{} // Continue takes its place
+			}
+			return components.CompactButtonWithIcon(gtx, s.th, config.SectionMenu, &s.btnRun, components.IconPlay, s.keyLabel("Run", app.CmdRun), p.Success, true)
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			// In a session F5 continues and Restart has its own key;
@@ -194,19 +226,89 @@ func (s *Shell) layoutTopRow(gtx layout.Context, snap app.StateSnapshot) layout.
 	)
 
 	size := image.Pt(gtx.Constraints.Max.X, max(leftSize.Y, rightSize.Y))
-	at := image.Pt(size.X-rightSize.X, (size.Y-rightSize.Y)/2)
-	leftY := (size.Y - leftSize.Y) / 2
-	if leftSize.X+gtx.Dp(gap)+rightSize.X > size.X {
-		at, leftY = image.Pt(0, leftSize.Y+gtx.Dp(gap)), 0
-		size.Y = at.Y + rightSize.Y
+	place := func(call op.CallOp, x, y int) {
+		defer op.Offset(image.Pt(x, y)).Push(gtx.Ops).Pop()
+		call.Add(gtx.Ops)
 	}
-	off := op.Offset(image.Pt(0, leftY)).Push(gtx.Ops)
-	left.Add(gtx.Ops)
+	gapPx := gtx.Dp(gap)
+	rightX := size.X - rightSize.X
+	if leftSize.X+gapPx > rightX {
+		place(left, 0, 0)
+		place(right, 0, leftSize.Y+gapPx)
+		size.Y = leftSize.Y + gapPx + rightSize.Y
+		return layout.Dimensions{Size: size}, false
+	}
+	place(left, 0, (size.Y-leftSize.Y)/2)
+	if hasDebugControls(snap) {
+		x := leftSize.X + gapPx
+		for _, icons := range []bool{false, true} {
+			free := gtx.Disabled() // measuring must not take events
+			free.Constraints = layout.Constraints{Max: image.Pt(1<<20, gtx.Constraints.Max.Y)}
+			m := op.Record(gtx.Ops)
+			need := s.layoutDebugControls(free, snap, icons).Size
+			m.Stop()
+			if x+need.X+gapPx > rightX {
+				continue
+			}
+			m = op.Record(gtx.Ops)
+			inner := gtx
+			inner.Constraints = layout.Constraints{Max: image.Pt(1<<20, gtx.Constraints.Max.Y)}
+			s.layoutDebugControls(inner, snap, icons)
+			place(m.Stop(), x, (size.Y-need.Y)/2)
+			placed = true
+			break
+		}
+	}
+	place(right, rightX, (size.Y-rightSize.Y)/2)
+	return layout.Dimensions{Size: size}, placed
+}
+
+// hasDebugControls reports whether there is something to control: a session or a
+// running program.
+func hasDebugControls(snap app.StateSnapshot) bool {
+	return snap.DebugState != app.DebugIdle || snap.ProgramRunning || snap.TestsRunning
+}
+
+// toolTip shows the name and key of a toolbar button that the pointer rests on.
+type toolTip struct {
+	btn    *widget.Clickable // the hovered one
+	since  time.Time
+	closed bool // pressed, so the tip stays away until the pointer leaves
+}
+
+// withTip lays out w, the button btn, and text below it while it is hovered.
+func (s *Shell) withTip(gtx layout.Context, btn *widget.Clickable, text string, w layout.Widget) layout.Dimensions {
+	dims := w(gtx)
+	t := &s.toolTip
+	if !gtx.Enabled() {
+		return dims
+	}
+	if !btn.Hovered() {
+		if t.btn == btn {
+			*t = toolTip{}
+		}
+		return dims
+	}
+	if t.btn != btn {
+		*t = toolTip{btn: btn, since: gtx.Now}
+	}
+	t.closed = t.closed || btn.Pressed()
+	if t.closed {
+		return dims
+	}
+	if due := t.since.Add(toolTipDelay); gtx.Now.Before(due) {
+		gtx.Execute(op.InvalidateCmd{At: due})
+		return dims
+	}
+	p := s.th.Palette
+	m := op.Record(gtx.Ops)
+	off := op.Offset(image.Pt(0, dims.Size.Y+gtx.Dp(6))).Push(gtx.Ops)
+	tip := gtx
+	tip.Constraints = layout.Constraints{Max: image.Pt(1<<20, 1<<20)}
+	components.Pill(tip, s.th, config.SectionMenu, text, p.Text, p.Bg)
 	off.Pop()
-	off = op.Offset(at).Push(gtx.Ops)
-	right.Add(gtx.Ops)
-	off.Pop()
-	return layout.Dimensions{Size: size}
+	op.Defer(gtx.Ops, m.Stop())
+	return dims
 }
 
 // layoutDebugControls shows only the debug actions valid in state: stepping
@@ -215,33 +317,47 @@ func (s *Shell) layoutTopRow(gtx layout.Context, snap app.StateSnapshot) layout.
 // Interrupt (^C) and Stop too, since with run_timeout_sec 0 nothing else ends
 // it. Run Testcases (testsRunning) gets only Stop: its programs have no
 // terminal.
-func (s *Shell) layoutDebugControls(gtx layout.Context, state app.DebugState, programRunning, testsRunning, syscallCatch bool, stepOut debug.StepOutState, rec debug.RecordStatus) layout.Dimensions {
-	if state == app.DebugIdle && !programRunning && !testsRunning {
+//
+// With icons, the buttons that have a well-known one show only that. A tip names
+// each button and its key.
+func (s *Shell) layoutDebugControls(gtx layout.Context, snap app.StateSnapshot, icons bool) layout.Dimensions {
+	if !hasDebugControls(snap) {
 		return layout.Dimensions{}
 	}
+	state, rec := snap.DebugState, snap.RecordStatus
 	p := s.th.Palette
-	button := func(btn *widget.Clickable, label string, fg color.NRGBA, filled bool) layout.Widget {
+	button := func(btn *widget.Clickable, label string, cmd app.CommandID, fg color.NRGBA) layout.Widget {
 		return func(gtx layout.Context) layout.Dimensions {
-			return components.CompactButton(gtx, s.th, config.SectionMenu, btn, label, fg, filled)
+			name := s.keyLabel(label, cmd)
+			if name == label {
+				return components.CompactButton(gtx, s.th, config.SectionMenu, btn, label, fg, false)
+			}
+			return s.withTip(gtx, btn, name, func(gtx layout.Context) layout.Dimensions {
+				return components.CompactButton(gtx, s.th, config.SectionMenu, btn, label, fg, false)
+			})
 		}
 	}
 	compact := gtx.Constraints.Max.X < gtx.Dp(unit.Dp(620))
-	iconBtn := func(btn *widget.Clickable, id components.IconID, label string, fg color.NRGBA, filled bool) layout.Widget {
-		if compact {
-			return button(btn, label, fg, filled)
-		}
+	iconBtn := func(btn *widget.Clickable, id components.IconID, label string, cmd app.CommandID, fg color.NRGBA, filled bool) layout.Widget {
 		return func(gtx layout.Context) layout.Dimensions {
-			return components.CompactButtonWithIcon(gtx, s.th, config.SectionMenu, btn, id, label, fg, filled)
+			name := s.keyLabel(label, cmd)
+			return s.withTip(gtx, btn, name, func(gtx layout.Context) layout.Dimensions {
+				switch {
+				case icons:
+					return components.CompactIconButton(gtx, s.th, config.SectionMenu, btn, id, name, fg, filled)
+				case compact:
+					return components.CompactButton(gtx, s.th, config.SectionMenu, btn, label, fg, filled)
+				}
+				return components.CompactButtonWithIcon(gtx, s.th, config.SectionMenu, btn, id, label, fg, filled)
+			})
 		}
 	}
-	stop := iconBtn(&s.btnStop, components.IconStop, s.keyLabel("Stop", app.CmdDebugStop), p.Danger, false)
+	stop := iconBtn(&s.btnStop, components.IconStop, "Stop", app.CmdDebugStop, p.Danger, false)
 	if state != app.DebugStopped {
-		if state != app.DebugRunning && !programRunning {
+		if state != app.DebugRunning && !snap.ProgramRunning {
 			return components.Flow(gtx, 6, stop)
 		}
-		return components.Flow(gtx, 6,
-			button(&s.btnInterrupt, s.keyLabel("Interrupt", app.CmdDebugInterrupt), p.Warning, false),
-			stop)
+		return components.Flow(gtx, 6, button(&s.btnInterrupt, "Interrupt", app.CmdDebugInterrupt, p.Warning), stop)
 	}
 	clusterDivider := func(gtx layout.Context) layout.Dimensions {
 		if compact {
@@ -255,7 +371,7 @@ func (s *Shell) layoutDebugControls(gtx layout.Context, state app.DebugState, pr
 		})
 	}
 	outColor := p.Warning
-	if stepOut.Method == debug.StepOutDisabled {
+	if snap.Debug.StepOut.Method == debug.StepOutDisabled {
 		outColor = p.TextMuted
 	}
 	revFg := p.TextMuted
@@ -267,33 +383,25 @@ func (s *Shell) layoutDebugControls(gtx layout.Context, state app.DebugState, pr
 	var buf [18]layout.Widget
 	items := buf[:0]
 	items = append(items,
-		iconBtn(&s.btnContinue, components.IconPlay, s.keyLabel("Continue", app.CmdDebugContinue), p.Success, true),
+		iconBtn(&s.btnContinue, components.IconPlay, "Continue", app.CmdDebugContinue, p.Success, true),
 		stop,
 		clusterDivider,
-		iconBtn(&s.btnStep, components.IconStepInto, s.keyLabel("Step", app.CmdStepInto), p.Warning, false),
-		iconBtn(&s.btnNext, components.IconStepOver, s.keyLabel("Next", app.CmdStepOver), p.Warning, false),
-		iconBtn(&s.btnStepOut, components.IconStepOut, s.keyLabel("Out", app.CmdStepOut), outColor, false),
-		button(&s.btnRunToCursor, s.keyLabel("To Cursor", app.CmdRunToCursor), p.Accent, false),
+		iconBtn(&s.btnStep, components.IconStepInto, "Step", app.CmdStepInto, p.Warning, false),
+		iconBtn(&s.btnNext, components.IconStepOver, "Next", app.CmdStepOver, p.Warning, false),
+		iconBtn(&s.btnStepOut, components.IconStepOut, "Out", app.CmdStepOut, outColor, false),
+		button(&s.btnRunToCursor, "To Cursor", app.CmdRunToCursor, p.Accent),
 		clusterDivider,
-		button(&s.btnToSyscall, "To Syscall", p.Accent, false),
-		button(&s.btnToCall, "To Call", p.Accent, false),
-		button(&s.btnSyscallCatch, "Catch Syscalls", p.Accent, syscallCatch),
+		button(&s.btnToSyscall, "To Syscall", app.CmdContinueToSyscall, p.Accent),
+		button(&s.btnToCall, "To Call", app.CmdContinueToCall, p.Accent),
 		clusterDivider,
 		s.recordButton(rec),
 	)
 	if recActive {
 		items = append(items,
-			button(&s.btnRevStep, "←Step", revFg, false),
-			button(&s.btnRevNext, "←Next", revFg, false),
-			button(&s.btnRevCont, "←Cont", revFg, false),
+			button(&s.btnRevStep, "←Step", app.CmdReverseStepInto, revFg),
+			button(&s.btnRevNext, "←Next", app.CmdReverseStepOver, revFg),
+			button(&s.btnRevCont, "←Cont", app.CmdReverseContinue, revFg),
 		)
-	} else if gtx.Constraints.Max.X >= gtx.Dp(1240) { // not worth a second row
-		items = append(items, func(gtx layout.Context) layout.Dimensions {
-			l := s.th.Label(config.SectionMenu, font.Normal, "Start Rec to step back")
-			l.Color = p.TextMuted
-			l.MaxLines = 1
-			return l.Layout(gtx)
-		})
 	}
 	return components.Flow(gtx, 6, items...)
 }
@@ -321,7 +429,13 @@ func (s *Shell) recordButton(rec debug.RecordStatus) layout.Widget {
 	case debug.RecordReplay:
 		label = "Replay"
 	}
+	tip := label
+	if rec.Mode == debug.RecordOff {
+		tip = "Record, to step back"
+	}
 	return func(gtx layout.Context) layout.Dimensions {
-		return components.CompactButtonWithIcon(gtx, s.th, config.SectionMenu, &s.btnRecord, components.IconRecord, label, s.th.Palette.Danger, rec.Mode == debug.RecordFull || rec.Mode == debug.RecordReplay)
+		return s.withTip(gtx, &s.btnRecord, s.keyLabel(tip, app.CmdToggleRecord), func(gtx layout.Context) layout.Dimensions {
+			return components.CompactButtonWithIcon(gtx, s.th, config.SectionMenu, &s.btnRecord, components.IconRecord, label, s.th.Palette.Danger, rec.Mode == debug.RecordFull || rec.Mode == debug.RecordReplay)
+		})
 	}
 }

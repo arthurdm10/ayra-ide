@@ -31,11 +31,9 @@ type debugBPRow struct {
 // debugSidebar holds widget state and cached display strings for the Debug
 // activity-rail sidebar (Breakpoints, Watchpoints, Syscall Catchpoints).
 type debugSidebar struct {
-	btnBPAdd     widget.Clickable
-	btnWPAdd     widget.Clickable
-	btnCatch     widget.Clickable
-	btnToSyscall widget.Clickable
-	btnToCall    widget.Clickable
+	btnBPAdd widget.Clickable
+	btnWPAdd widget.Clickable
+	btnCatch widget.Clickable
 
 	bpRevealBtns []widget.Clickable
 	bpEditBtns   []widget.Clickable
@@ -157,12 +155,6 @@ func (s *Shell) layoutDebugSidebar(gtx layout.Context, snap app.StateSnapshot) l
 	}
 	if ds.btnCatch.Clicked(gtx) {
 		s.ctrl.ToggleSyscallCatch()
-	}
-	if ds.btnToSyscall.Clicked(gtx) {
-		s.ctrl.ContinueUntilSyscall()
-	}
-	if ds.btnToCall.Clicked(gtx) {
-		s.ctrl.ContinueUntilCall()
 	}
 	for i, item := range ds.bpItems {
 		if ds.bpRevealBtns[i].Clicked(gtx) && s.loadedTabID != "" {
@@ -365,20 +357,6 @@ func (s *Shell) layoutDebugSidebar(gtx layout.Context, snap app.StateSnapshot) l
 								items = append(items, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									return components.CompactButton(gtx, s.th, config.SectionWorkspace, &ds.btnCatch, "Catch Syscalls", p.Accent, snap.SyscallCatch)
 								}))
-								if snap.DebugState == app.DebugStopped {
-									items = append(items, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										return layout.Inset{Top: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-											return components.Flow(gtx, 4,
-												func(gtx layout.Context) layout.Dimensions {
-													return components.CompactButton(gtx, s.th, config.SectionWorkspace, &ds.btnToSyscall, "To Syscall", p.Accent, false)
-												},
-												func(gtx layout.Context) layout.Dimensions {
-													return components.CompactButton(gtx, s.th, config.SectionWorkspace, &ds.btnToCall, "To Call", p.Accent, false)
-												},
-											)
-										})
-									}))
-								}
 								if ds.sysSummary != "" {
 									items = append(items, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 										return layout.Inset{Top: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {

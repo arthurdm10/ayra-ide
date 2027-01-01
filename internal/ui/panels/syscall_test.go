@@ -3,6 +3,8 @@ package panels
 import (
 	"testing"
 
+	"github.com/arthurdm10/ayra-ide/internal/app"
+
 	"github.com/arthurdm10/ayra-ide/internal/debug"
 )
 
@@ -21,7 +23,7 @@ func TestSyscallBannerAndToolbarButtons(t *testing.T) {
 	})
 	ts.frame()
 
-	s.btnSyscallCatch.Click()
+	ts.command(app.CmdToggleSyscallCatch)
 	ts.frame()
 	waitUntilTrue(t, "syscall catch toggle", func() bool { return ts.dbg.syscallCatches.Load() == 1 })
 

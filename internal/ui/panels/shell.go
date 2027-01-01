@@ -158,12 +158,12 @@ type Shell struct {
 	btnStepOut            widget.Clickable
 	btnRunToCursor        widget.Clickable
 	btnContinue           widget.Clickable
-	btnSyscallCatch       widget.Clickable
+	toolTip               toolTip
 	btnToSyscall          widget.Clickable
 	btnToCall             widget.Clickable
 	btnInterrupt          widget.Clickable
 	btnStop               widget.Clickable
-	btnAsmSeg             [3]widget.Clickable
+	asmMenu               components.Dropdown
 	btnSyntax             widget.Clickable
 	btnSettings           widget.Clickable
 	btnToggleInspector    widget.Clickable
@@ -697,7 +697,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 		bgGtx = gtx.Disabled()
 	}
 
-	if s.handleClicks(bgGtx) {
+	if s.handleClicks(bgGtx, snap) {
 		snap, _ = s.refreshState()
 		s.bpGutter.SetActiveLine(snap.ActiveLine)
 	}
@@ -1044,6 +1044,8 @@ func (s *Shell) handleShortcuts(gtx layout.Context, snap app.StateSnapshot) bool
 				s.explorer.menu.Close()
 			case s.inspectorMoreMenu.IsOpen():
 				s.inspectorMoreMenu.Close()
+			case s.asmMenu.IsOpen():
+				s.asmMenu.Close()
 			case s.findBar != nil && s.findBar.Open():
 				s.findBar.Close()
 				s.applyFindDecorations()
@@ -1635,7 +1637,7 @@ func (s *Shell) saveShownTab(snap app.StateSnapshot) {
 	}
 }
 
-func (s *Shell) handleClicks(gtx layout.Context) bool {
+func (s *Shell) handleClicks(gtx layout.Context, snap app.StateSnapshot) bool {
 	changed := false
 
 	// Its press also asks for the panel to be focused, maybe only next frame. The
@@ -1666,7 +1668,6 @@ func (s *Shell) handleClicks(gtx layout.Context) bool {
 		{s.btnNext.Clicked(gtx), app.CmdStepOver},
 		{s.btnStepOut.Clicked(gtx), app.CmdStepOut},
 		{s.btnRunToCursor.Clicked(gtx), app.CmdRunToCursor},
-		{s.btnSyscallCatch.Clicked(gtx), app.CmdToggleSyscallCatch},
 		{s.btnToSyscall.Clicked(gtx), app.CmdContinueToSyscall},
 		{s.btnToCall.Clicked(gtx), app.CmdContinueToCall},
 		{s.btnInterrupt.Clicked(gtx), app.CmdDebugInterrupt},
@@ -1696,11 +1697,9 @@ func (s *Shell) handleClicks(gtx layout.Context) bool {
 		}
 	}
 	s.handleActivityRailClicks(gtx)
-	for i, kind := range assemblerKinds {
-		if s.btnAsmSeg[i].Clicked(gtx) {
-			if s.ctrl.SetAssembler(kind) {
-				changed = true
-			}
+	if kind, ok := s.asmMenu.Update(gtx, func() []components.Option { return assemblerOptions(snap.AssemblerList) }, string(snap.Assembler)); ok {
+		if s.ctrl.SetAssembler(toolchain.Kind(kind)) {
+			changed = true
 		}
 	}
 	if s.btnToggleInspector.Clicked(gtx) {
@@ -1791,7 +1790,7 @@ func (s *Shell) handleClicks(gtx layout.Context) bool {
 	if s.btnMemG8.Clicked(gtx) {
 		s.ctrl.SetMemoryGroup(8)
 	}
-	snap := s.ctrl.Snapshot()
+	snap = s.ctrl.Snapshot()
 	for i := range s.flagBtns {
 		if s.flagBtns[i].Clicked(gtx) && snap.DebugState == app.DebugStopped && i < len(snap.Debug.Flags) {
 			s.ctrl.ToggleFlag(snap.Debug.Flags[i].Name)

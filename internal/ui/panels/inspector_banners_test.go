@@ -558,7 +558,7 @@ func TestBannerFocusMovesToRegistersWhenTheyFit(t *testing.T) {
 // in a short column, so Tab has to bring them into view.
 func TestShortInspectorRevealsFocusedColumnHeading(t *testing.T) {
 	height := memoryShell(t, 4000, 2000, 2).lastBounds("HEX").Dy()
-	ts := memoryShell(t, 1280, 800, 2, withBanners)
+	ts := memoryShell(t, 1280, 720, 2, withBanners)
 	hex := &ts.shell.regCols.btns[0]
 	ts.focus(&ts.shell.flagBtns[6])
 	ts.router.MoveFocus(key.FocusForward)

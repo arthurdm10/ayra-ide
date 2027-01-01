@@ -2,16 +2,20 @@ package panels
 
 import (
 	"fmt"
+	"gioui.org/f32"
 	"image"
 	"testing"
+	"time"
 
 	"github.com/arthurdm10/ayra-ide/internal/app"
 	"github.com/arthurdm10/ayra-ide/internal/config"
 	"github.com/arthurdm10/ayra-ide/internal/debug"
 	"github.com/arthurdm10/ayra-ide/internal/toolchain"
+	"github.com/arthurdm10/ayra-ide/internal/ui/components"
 
 	"gioui.org/io/input"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	"gioui.org/op"
 	"gioui.org/widget"
 	"github.com/stretchr/testify/assert"
@@ -20,8 +24,8 @@ import (
 
 // topRow lists the buttons of the toolbar's first row in Tab order.
 func topRow(s *Shell) (btns []*widget.Clickable, labels []string) {
-	return []*widget.Clickable{&s.btnAsmSeg[0], &s.btnAsmSeg[1], &s.btnAsmSeg[2], &s.btnRun, &s.btnDebug, &s.btnSyntax, &s.btnToggleInspector},
-		[]string{"GAS", "NASM", "Clang", s.keyLabel("Run", app.CmdRun), s.keyLabel("Debug", app.CmdDebugContinue), "Syntax: Intel", "Toggle Inspector"}
+	return []*widget.Clickable{&s.btnRun, &s.btnDebug, &s.btnSyntax, &s.btnToggleInspector},
+		[]string{s.keyLabel("Run", app.CmdRun), s.keyLabel("Debug", app.CmdDebugContinue), "Syntax: Intel", "Toggle Inspector"}
 }
 
 // topBounds returns the screen area of the highest button that holds label.
@@ -88,7 +92,7 @@ func TestTopToolbarRowKeepsItsPlaceWhenWide(t *testing.T) {
 	assert.Equal(t, 1280-12, ts.topBounds("Toggle Inspector").Max.X, "Toggle Inspector ends at the right inset")
 }
 
-func TestTopToolbarSegmentedAssemblerAndStatusPill(t *testing.T) {
+func TestTopToolbarAssemblerAndStatusPill(t *testing.T) {
 	ts := newTestShell(t, nil)
 	ts.ctrl.UpdateConfig(func(c *config.Config) {})
 	var router input.Router
@@ -101,7 +105,7 @@ func TestTopToolbarSegmentedAssemblerAndStatusPill(t *testing.T) {
 	ts.shell.layoutToolbar(newTestLayoutContext(&ops, &router, 1280, 800), snap)
 	router.Frame(&ops)
 	got := labels(&router)
-	for _, want := range []string{"Ayra IDE", "x86-64", "GAS", "NASM", "Clang", "Ready"} {
+	for _, want := range []string{"Ayra IDE", "x86-64", "GAS", "Ready"} {
 		assert.Contains(t, got, want)
 	}
 }
@@ -169,7 +173,6 @@ func TestDebugToolbarClustersAndReverseDisclosure(t *testing.T) {
 
 	ok, got := laidOut(debug.RecordStatus{Mode: debug.RecordOff}, &s.btnRevStep)
 	assert.False(t, ok, "←Step hidden when recording is off")
-	assert.Contains(t, got, "Start Rec to step back")
 	for _, want := range []string{"←Step", "←Next", "←Cont"} {
 		assert.NotContains(t, got, want)
 	}
@@ -177,7 +180,6 @@ func TestDebugToolbarClustersAndReverseDisclosure(t *testing.T) {
 	for _, mode := range []debug.RecordMode{debug.RecordFull, debug.RecordReplay, debug.RecordReadOnly} {
 		ok, got = laidOut(debug.RecordStatus{Mode: mode}, &s.btnRevStep)
 		assert.True(t, ok, "mode %v: ←Step laid out", mode)
-		assert.NotContains(t, got, "Start Rec to step back")
 		for _, want := range []string{"←Step", "←Next", "←Cont"} {
 			assert.Contains(t, got, want)
 		}
@@ -233,4 +235,70 @@ func TestStatusBarOmitsDuplicateAssemblerAndFlavor(t *testing.T) {
 	assert.NotContains(t, joined, "Intel")
 	assert.NotContains(t, joined, "AT&T")
 	assert.Contains(t, got[len(got)-1], "Scale ")
+}
+
+// At the user scale of 130% a session keeps the toolbar on one row, with icons
+// where the labels do not fit.
+func TestDebugControlsShareTheTopRow(t *testing.T) {
+	for _, tt := range []struct {
+		w     int
+		scale float32
+		step  string
+	}{{1520, 1.3, "Step (F11)"}, {1920, 1, "Step"}} {
+		ts := newTestShell(t, func(c *config.Config) { c.Accessibility.UIScale = tt.scale })
+		ts.w, ts.h = tt.w, 1020
+		startStoppedWithRichSnap(t, ts, debug.Snapshot{Line: 1, RIP: 0x401000})
+		ts.settle()
+		mid := func(l string) int { b := ts.topBounds(l); return (b.Min.Y + b.Max.Y) / 2 }
+		for _, l := range []string{tt.step, "To Call", "Rec", "Toggle Inspector"} {
+			assert.InDelta(t, mid("GAS"), mid(l), 2, "%dpx at %v: %s", tt.w, tt.scale, l)
+		}
+		assert.LessOrEqual(t, ts.topBounds("Rec").Max.X, ts.topBounds("Syntax: Intel").Min.X)
+	}
+}
+
+func TestToolbarTipNamesTheButton(t *testing.T) {
+	ts := newTestShell(t, nil)
+	ts.now = time.Unix(100, 0)
+	ts.w, ts.h = 1920, 1020
+	startStoppedWithRichSnap(t, ts, debug.Snapshot{Line: 1, RIP: 0x401000})
+	ts.settle()
+	const tip = "Step (F11)"
+	require.NotContains(t, labels(&ts.router), tip)
+	at := ts.topBounds("Step")
+	point := func(p image.Point, kind pointer.Kind) {
+		ts.router.Queue(pointer.Event{Kind: kind, Source: pointer.Mouse, Position: f32.Pt(float32(p.X), float32(p.Y))})
+		ts.frame()
+		ts.frame()
+	}
+	point(at.Min.Add(image.Pt(5, 5)), pointer.Move)
+	assert.NotContains(t, labels(&ts.router), tip, "before the delay")
+	ts.now = ts.now.Add(toolTipDelay)
+	ts.frame()
+	assert.Contains(t, labels(&ts.router), tip)
+	point(image.Pt(900, 700), pointer.Move)
+	assert.NotContains(t, labels(&ts.router), tip, "after the pointer left")
+}
+
+func TestAssemblerMenu(t *testing.T) {
+	ts := newTestShell(t, nil)
+	s := ts.shell
+	assert.Equal(t, []components.Option{{Value: "gas", Label: "GAS"}, {Value: "clang", Label: "Clang"}},
+		assemblerOptions([]toolchain.Kind{toolchain.KindClang, toolchain.KindGAS}), "only those found, in a fixed order")
+	assert.Len(t, assemblerOptions(nil), 3)
+
+	trigger := ts.topBounds("GAS")
+	ts.clickLabel("GAS", 0)
+	ts.settle()
+	require.True(t, s.asmMenu.IsOpen())
+	assert.Greater(t, ts.lastBounds("GAS").Min.Y, trigger.Min.Y, "the list opens below the control")
+	ts.press(key.NameEscape, 0)
+	assert.False(t, s.asmMenu.IsOpen(), "Escape closes it")
+
+	s.asmMenu.Open()
+	ts.settle()
+	require.True(t, s.asmMenu.IsOpen())
+	openPalette(ts)
+	ts.settle()
+	assert.False(t, s.asmMenu.IsOpen(), "a dialog closes it")
 }

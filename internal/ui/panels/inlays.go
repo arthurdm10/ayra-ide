@@ -2,10 +2,12 @@ package panels
 
 import (
 	"image"
+	"slices"
 	"strings"
 
 	"github.com/arthurdm10/ayra-ide/internal/app"
 	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
 	"github.com/arthurdm10/ayra-ide/internal/lang"
 	uitheme "github.com/arthurdm10/ayra-ide/internal/ui/theme"
 
@@ -131,6 +133,13 @@ func (s *Shell) overComment(gtx layout.Context, para gutter.Paragraph, text stri
 	return x, false
 }
 
+// changedValues reports whether the stop on show changed a register other than
+// RIP, or a flag.
+func changedValues(snap *debug.Snapshot) bool {
+	return slices.ContainsFunc(snap.Registers, func(r debug.RegisterEntry) bool { return r.Changed && r.Name != "RIP" }) ||
+		slices.ContainsFunc(snap.Flags, func(f debug.FlagEntry) bool { return f.Changed })
+}
+
 // paintHistoryInlays draws end-of-line register/flag delta annotations over
 // the visible editor paragraphs. gvcode has no inlay decoration, so it
 // anchors them with the exported TextView.RuneCoords and the paragraph
@@ -146,6 +155,8 @@ func (s *Shell) paintHistoryInlays(gtx layout.Context, snap app.StateSnapshot, e
 	if tv == nil || editorSize.X <= gutterW || editorSize.Y <= 0 {
 		return
 	}
+	// A stop that changed nothing leaves the note of an earlier pass on its line.
+	fresh := changedValues(&snap.Debug)
 	places := placeInlays(s.covGutter.visible, func(i int) (rune, bool) { r, err := tv.ReadRuneAt(i); return r, err == nil }, snap.HistoryInlays,
 		func(r int) int { return int(tv.RuneCoords(r).X) },
 		inlayGeom{
@@ -156,7 +167,7 @@ func (s *Shell) paintHistoryInlays(gtx layout.Context, snap app.StateSnapshot, e
 			size:    editorSize,
 			taken:   s.foldLabelWidth,
 			over: func(para gutter.Paragraph, text string, x int) (int, bool) {
-				if para.Index+1 != snap.ActiveLine {
+				if para.Index+1 != snap.ActiveLine || !fresh {
 					return x, false
 				}
 				return s.overComment(gtx, para, text, x, editorSize.X-gtx.Dp(unit.Dp(4)))
@@ -170,7 +181,7 @@ func (s *Shell) paintHistoryInlays(gtx layout.Context, snap app.StateSnapshot, e
 	p := s.th.Palette
 	for _, pl := range places {
 		col := p.TextMuted
-		if pl.line1 == snap.ActiveLine {
+		if pl.line1 == snap.ActiveLine && fresh {
 			col = p.RegChanged
 		}
 		lblGtx := gtx

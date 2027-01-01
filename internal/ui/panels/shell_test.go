@@ -472,9 +472,15 @@ func TestDebugToolbarFits(t *testing.T) {
 			})
 			ts.settle()
 			window := image.Rect(0, 0, tt.w, tt.h)
-			step := ts.lastBounds("Step (F11)")
-			for _, l := range []string{"Next (F10)", "Continue (F5)", "Stop (Shift+F5)", "←Cont"} {
-				b := ts.lastBounds(l)
+			named := func(label, key string) image.Rectangle {
+				if slices.Contains(labels(&ts.router), label+key) {
+					return ts.lastBounds(label + key) // only an icon shows
+				}
+				return ts.lastBounds(label)
+			}
+			step := named("Step", " (F11)")
+			for l, key := range map[string]string{"Next": " (F10)", "Continue": " (F5)", "Stop": " (Shift+F5)", "←Cont": ""} {
+				b := named(l, key)
 				assert.True(t, b.In(window), "%s at %v is outside the window", l, b)
 				assert.InDelta(t, step.Dy(), b.Dy(), 4, "%s wraps inside its button", l)
 			}
@@ -1071,12 +1077,11 @@ func TestShellSyntaxFlavorIndicator(t *testing.T) {
 	render()
 	require.Equal(t, lang.SyntaxATT, shell.syntaxFlavor, "GAS AT&T flavor")
 
-	// 3. Selecting NASM via segmented toolbar switcher -> Intel while preserving workspace file text.
-	shell.btnAsmSeg[1].Click()
-	render()
-	require.Equal(t, toolchain.KindNASM, ctrl.Snapshot().Assembler, "Assembler after NASM segment click")
+	// 3. Selecting NASM in the toolbar -> Intel while preserving workspace file text.
+	chooseAssembler(shell, &router, render, 1)
+	require.Equal(t, toolchain.KindNASM, ctrl.Snapshot().Assembler, "Assembler after choosing NASM")
 	require.Equal(t, lang.SyntaxIntel, shell.syntaxFlavor, "NASM flavor")
-	require.Equal(t, attGAS, shell.editor.Text(), "NASM segment click should preserve workspace file text")
+	require.Equal(t, attGAS, shell.editor.Text(), "choosing NASM should preserve workspace file text")
 
 	// 4. Toolbar & status bar render cleanly with active flavor.
 	snap := ctrl.Snapshot()
