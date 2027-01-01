@@ -11,6 +11,7 @@ import (
 	"hash/maphash"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/oligo/gvcode"
 	gvsyntax "github.com/oligo/gvcode/textstyle/syntax"
@@ -169,7 +170,25 @@ func caretAfterRewrite(old, text []rune, caret int) int {
 func (s *Shell) rehighlight() {
 	text := s.sourceText()
 	s.syntaxTokens = s.syntaxTokens[:0]
+	conceal := s.concealingAnchors
+	byteOff, runeOff := 0, 0
 	for _, t := range s.sourceTokens(text) {
+		if t.Kind == lang.TokenComment && conceal {
+			for runeOff < t.Start && byteOff < len(text) {
+				_, sz := utf8.DecodeRuneInString(text[byteOff:])
+				byteOff += sz
+				runeOff++
+			}
+			endByte, endRune := byteOff, runeOff
+			for endRune < t.End && endByte < len(text) {
+				_, sz := utf8.DecodeRuneInString(text[endByte:])
+				endByte += sz
+				endRune++
+			}
+			s.syntaxTokens = appendCommentTokens(s.syntaxTokens, text[byteOff:endByte], t.Start, true)
+			byteOff, runeOff = endByte, endRune
+			continue
+		}
 		scope := uitheme.ScopeForToken(t.Kind)
 		if scope == "" {
 			continue
@@ -301,12 +320,13 @@ func (s *Shell) layoutEditorTabControls(gtx layout.Context, snap app.StateSnapsh
 	showBP := len(snap.Breakpoints) > 0
 	showCov := snap.CoverageCount > 0
 	showInlays := len(snap.History) > 0
+	showAnchors := s.tutorialPtr != nil && s.tutorialPtr.Active != nil
 	showSave := hasActive && !activeTab.Scratch && activeTab.Dirty
-	if !showDisk && !showSyscall && !showBP && !showCov && !showInlays && !showSave {
+	if !showDisk && !showSyscall && !showBP && !showCov && !showInlays && !showAnchors && !showSave {
 		return layout.Dimensions{}
 	}
 
-	var buf [12]layout.FlexChild
+	var buf [14]layout.FlexChild
 	children := buf[:0]
 	add := func(child layout.FlexChild) {
 		if len(children) > 0 {
@@ -356,6 +376,11 @@ func (s *Shell) layoutEditorTabControls(gtx layout.Context, snap app.StateSnapsh
 		}
 		add(layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.CompactButton(gtx, s.th, config.SectionWorkspace, &s.btnToggleInlays, label, p.Accent, snap.ShowInlays)
+		}))
+	}
+	if showAnchors {
+		add(layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.CompactButton(gtx, s.th, config.SectionWorkspace, &s.btnToggleAnchors, "@anchors", p.Accent, s.showTutorialAnchors)
 		}))
 	}
 	if showSave {

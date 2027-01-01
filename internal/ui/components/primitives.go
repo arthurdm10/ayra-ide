@@ -206,6 +206,36 @@ func CompactButtonWithIcon(
 	})
 }
 
+// CompactMenuButton renders a CompactButton with a trailing chevron icon for
+// opening a popup menu without using non-builtin Unicode runes.
+func CompactMenuButton(
+	gtx layout.Context,
+	th *uitheme.ResolvedTheme,
+	sec config.FontSection,
+	btn *widget.Clickable,
+	label string,
+	accent color.NRGBA,
+	filled bool,
+) layout.Dimensions {
+	iconSz := sectionIconSize(th, sec)
+	return compactButtonFrame(gtx, th, btn, accent, filled, func(gtx layout.Context, fg color.NRGBA) layout.Dimensions {
+		return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(9), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					l := th.Label(sec, font.SemiBold, label)
+					l.Color = fg
+					l.MaxLines = 1
+					return l.Layout(gtx)
+				}),
+				layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return DrawIcon(gtx, IconTreeExpanded, iconSz, fg)
+				}),
+			)
+		})
+	})
+}
+
 // ColumnToggle draws a table column's heading followed by an eye icon, open while
 // the column is shown. A narrow column cuts or drops the label, never the icon.
 func ColumnToggle(gtx layout.Context, th *uitheme.ResolvedTheme, sec config.FontSection, btn *widget.Clickable, label string, shown bool) layout.Dimensions {

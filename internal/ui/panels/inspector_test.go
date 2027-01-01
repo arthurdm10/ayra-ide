@@ -377,11 +377,56 @@ func TestInspectorTabArrows(t *testing.T) {
 	ts.settle()
 	sh := ts.shell
 	has := func(l string) bool { return slices.Contains(labels(&ts.router), l) }
-	require.True(t, sh.tabsHiddenRight, "1280 px hides tabs on the right")
-	require.False(t, sh.tabsHiddenLeft, "nothing is hidden on the left")
-	require.False(t, has("Trace"))
 
-	// By keyboard, as an arrow that went away at the end would lose the focus.
+	// At standard 1280x800 all 5 pinned primary tabs + More fit without scroll arrows.
+	for _, want := range []string{"Stack", "Memory", "SIMD", "Watch", "Disasm", "More"} {
+		assert.True(t, has(want), "expected %q in inspector tab bar at 1280x800", want)
+	}
+	assert.False(t, sh.tabsHiddenLeft, "nothing hidden on left at 1280x800")
+	assert.False(t, sh.tabsHiddenRight, "nothing hidden on right at 1280x800")
+	assert.False(t, has("Trace"), "Trace should live inside More menu")
+	assert.False(t, has("History"), "History should live inside More menu")
+	assert.False(t, has("VMMap"), "VMMap should live inside More menu")
+
+	// Opening More shows overflow tabs without scrolling; Escape dismisses.
+	ts.clickLabel("More", 0)
+	ts.settle()
+	assert.True(t, sh.inspectorMoreMenu.IsOpen(), "More menu did not open")
+	for _, want := range []string{"Trace", "History", "VMMap"} {
+		assert.True(t, has(want), "More menu missing %q", want)
+	}
+	ts.press(key.NameEscape, 0)
+	ts.settle()
+	assert.False(t, sh.inspectorMoreMenu.IsOpen(), "Escape did not close More menu")
+
+	// Selecting Trace from More switches active tab and displays it on the trigger.
+	ts.clickLabel("More", 0)
+	ts.settle()
+	ts.clickLabel("Trace", 0)
+	ts.settle()
+	assert.Equal(t, inspectorTabTrace, sh.activeInspectorTab, "Trace selection did not switch active tab")
+	assert.Equal(t, "Trace", sh.inspectorLabels.moreLabel, "More trigger should name active overflow tab")
+
+	// Return to Stack and check activity badge formatting via cache.
+	sh.activeInspectorTab = inspectorTabStack
+	sh.inspectorLabels.sync(app.StateSnapshot{
+		Watchpoints: []debug.Watchpoint{{ID: 1}},
+		Values:      []app.ValueEntry{{Expr: "rax"}},
+		Trace:       app.TraceState{Rows: []app.TraceRow{{}, {}}},
+		History:     []app.StopHistoryEntry{{}},
+	}, inspectorTabStack)
+	assert.Equal(t, "Watch (2)", sh.inspectorLabels.watchLabel)
+	assert.Equal(t, "Trace (2)", sh.inspectorLabels.traceLabel)
+	assert.Equal(t, "History (1)", sh.inspectorLabels.historyLabel)
+	assert.Equal(t, "More (3)", sh.inspectorLabels.moreLabel)
+
+	// On narrow/zoomed widths, scroll arrows appear for the pinned tabs and keep keyboard focus.
+	ts.ctrl.UpdateConfig(func(c *config.Config) { c.Accessibility.UIScale = 1.5 })
+	ts.w, ts.h = 1280, 800
+	ts.settle()
+	require.True(t, sh.tabsHiddenRight, "zoomed narrow inspector should hide pinned tabs on right")
+	require.False(t, sh.tabsHiddenLeft, "nothing is hidden on left initially")
+
 	enter := func(btn *widget.Clickable, hidden *bool) {
 		ts.focus(btn)
 		for range 8 {
@@ -396,7 +441,7 @@ func TestInspectorTabArrows(t *testing.T) {
 		assert.True(t, ts.focused(btn), "the arrow lost the focus")
 	}
 	enter(&sh.btnTabsRight, &sh.tabsHiddenRight)
-	assert.True(t, has("Trace"))
+	assert.True(t, has("Disasm"))
 	assert.Equal(t, inspectorTabStack, sh.activeInspectorTab, "scrolling chose a tab")
 	enter(&sh.btnTabsLeft, &sh.tabsHiddenLeft)
 	assert.True(t, has("Stack"))
@@ -404,10 +449,11 @@ func TestInspectorTabArrows(t *testing.T) {
 	ts.clickLabel("More tabs", 0)
 	assert.True(t, sh.tabsHiddenLeft, "a click scrolls too")
 
+	ts.ctrl.UpdateConfig(func(c *config.Config) { c.Accessibility.UIScale = 1.0 })
 	ts.w, ts.h = 2560, 1080
 	ts.settle()
-	assert.False(t, has("More tabs"), "every tab fits")
-	assert.False(t, has("Earlier tabs"), "every tab fits")
+	assert.False(t, has("More tabs"), "every pinned tab fits")
+	assert.False(t, has("Earlier tabs"), "every pinned tab fits")
 }
 
 func TestZebraCommandWithoutButton(t *testing.T) {

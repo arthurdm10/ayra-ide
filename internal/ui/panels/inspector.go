@@ -29,13 +29,77 @@ type inspectorTab uint8
 const (
 	inspectorTabStack inspectorTab = iota
 	inspectorTabMemory
-	inspectorTabDisasm
 	inspectorTabSIMD
 	inspectorTabWatch
-	inspectorTabVMMap
-	inspectorTabHistory
+	inspectorTabDisasm
 	inspectorTabTrace
+	inspectorTabHistory
+	inspectorTabVMMap
 )
+
+func isOverflowInspectorTab(t inspectorTab) bool {
+	return t == inspectorTabTrace || t == inspectorTabHistory || t == inspectorTabVMMap
+}
+
+type inspectorTabLabels struct {
+	valid        bool
+	watchCount   int
+	traceCount   int
+	histCount    int
+	vmmapCount   int
+	active       inspectorTab
+	watchLabel   string
+	moreLabel    string
+	traceLabel   string
+	historyLabel string
+	vmmapLabel   string
+}
+
+func (c *inspectorTabLabels) sync(snap app.StateSnapshot, active inspectorTab) {
+	wc := len(snap.Values) + len(snap.Watchpoints)
+	tc := len(snap.Trace.Rows)
+	hc := len(snap.History)
+	vc := len(snap.Debug.VMMap)
+	if c.valid && c.watchCount == wc && c.traceCount == tc && c.histCount == hc && c.vmmapCount == vc && c.active == active {
+		return
+	}
+	c.valid = true
+	c.watchCount, c.traceCount, c.histCount, c.vmmapCount, c.active = wc, tc, hc, vc, active
+	if wc > 0 {
+		c.watchLabel = fmt.Sprintf("Watch (%d)", wc)
+	} else {
+		c.watchLabel = "Watch"
+	}
+	if tc > 0 {
+		c.traceLabel = fmt.Sprintf("Trace (%d)", tc)
+	} else {
+		c.traceLabel = "Trace"
+	}
+	if hc > 0 {
+		c.historyLabel = fmt.Sprintf("History (%d)", hc)
+	} else {
+		c.historyLabel = "History"
+	}
+	if vc > 0 {
+		c.vmmapLabel = fmt.Sprintf("VMMap (%d)", vc)
+	} else {
+		c.vmmapLabel = "VMMap"
+	}
+	switch active {
+	case inspectorTabTrace:
+		c.moreLabel = c.traceLabel
+	case inspectorTabHistory:
+		c.moreLabel = c.historyLabel
+	case inspectorTabVMMap:
+		c.moreLabel = c.vmmapLabel
+	default:
+		if act := tc + hc; act > 0 {
+			c.moreLabel = fmt.Sprintf("More (%d)", act)
+		} else {
+			c.moreLabel = "More"
+		}
+	}
+}
 
 var (
 	placeholderFlagEntries = []debug.FlagEntry{
@@ -106,7 +170,12 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 					defer func() {
 						st := &s.regSplit
 						// A ratio that Layout changes is one the user dragged.
-						st.dragged = st.dragged || s.inspectorSplit.Ratio != ratio
+						if s.inspectorSplit.Ratio != ratio {
+							st.dragged = true
+							if s.learnLayout.active {
+								s.learnLayout.inspDragged = true
+							}
+						}
 						// A click moves the focus after the divider was placed.
 						if !roomy && !st.dragged && !st.held && s.lowerHasFocus(gtx) != st.lower {
 							gtx.Execute(op.InvalidateCmd{})
@@ -151,17 +220,30 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 							return s.panelFrame(gtx, panelInspector, list, func(gtx layout.Context) layout.Dimensions {
 								// The callout strip is already off Max.Y.
 								strip := s.calloutHeight(gtx, panelInspector)
-								return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+								var tabBarH int
+								inlineDisasmPlace := s.activeInspectorTab == inspectorTabDisasm && gtx.Constraints.Max.X >= gtx.Dp(400)
+								dims := layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										dims := s.layoutInspectorTabBar(gtx, snap)
-										if h := strip + dims.Size.Y + gtx.Dp(1); h != s.regSplit.tabsH {
+										d := s.layoutInspectorTabBar(gtx, snap)
+										tabBarH = d.Size.Y
+										if h := strip + d.Size.Y + gtx.Dp(1); h != s.regSplit.tabsH {
 											s.regSplit.tabsH = h
 											gtx.Execute(op.InvalidateCmd{})
 										}
-										return dims
+										return d
 									}),
 									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 										return components.HDivider(gtx, p.Border)
+									}),
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										if s.activeInspectorTab != inspectorTabDisasm || inlineDisasmPlace {
+											return layout.Dimensions{}
+										}
+										return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(2), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+											return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+												return components.CompactButton(gtx, s.th, config.SectionStack, &s.btnDisasmPlace, "Open in main", p.Text, false)
+											})
+										})
 									}),
 									layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 										switch s.activeInspectorTab {
@@ -184,6 +266,12 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 										}
 									}),
 								)
+								if s.inspectorMoreMenu.IsOpen() {
+									menuW := gtx.Sp(s.th.Section(config.SectionStack).Size * 14)
+									s.inspectorMoreMenu.MoveTo(image.Pt(max(0, dims.Size.X-menuW), tabBarH))
+									s.inspectorMoreMenu.Layout(gtx, s.th, config.SectionStack)
+								}
+								return dims
 							})
 						},
 					)
@@ -297,8 +385,7 @@ func (s *Shell) lowerHasFocus(gtx layout.Context) bool {
 	}
 
 	for _, tag := range [...]event.Tag{
-		&s.subFocus, &s.btnTabStack, &s.btnTabMemory, &s.btnTabDisasm, &s.btnTabSIMD,
-		&s.btnTabWatch, &s.btnTabVMMap, &s.btnTabHistory, &s.btnTabTrace,
+		&s.subFocus, &s.btnTabStack, &s.btnTabMemory, &s.btnTabSIMD, &s.btnTabWatch, &s.btnTabDisasm, &s.btnTabMore,
 		&s.btnTabsLeft, &s.btnTabsRight, &s.btnDisasmPlace, &s.btnSubCopy,
 		&s.memInput, &s.memWriteAddr, &s.memWriteHex, &s.btnMemWrite,
 		&s.btnMemRSP, &s.btnMemRBP, &s.btnMemRIP, &s.btnMemRSI, &s.btnMemRDI,
@@ -313,7 +400,7 @@ func (s *Shell) lowerHasFocus(gtx layout.Context) bool {
 			return true
 		}
 	}
-	if s.values.focused(gtx) || anyFocused(gtx, s.stack.clicks) || anyFocused(gtx, s.stack.guards) || anyFocused(gtx, s.watchRemoveBtns) || anyFocused(gtx, s.historyRows) {
+	if s.inspectorMoreMenu.Focused(gtx) || s.values.focused(gtx) || anyFocused(gtx, s.stack.clicks) || anyFocused(gtx, s.stack.guards) || anyFocused(gtx, s.watchRemoveBtns) || anyFocused(gtx, s.historyRows) {
 		return true
 	}
 	for _, lanes := range s.simdLaneBtns {
@@ -1209,24 +1296,53 @@ func tabIndex(tabs []inspectorTabItem, t inspectorTab) int {
 }
 
 func (s *Shell) layoutInspectorTabBar(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
+	inlineDisasmPlace := s.activeInspectorTab == inspectorTabDisasm && gtx.Constraints.Max.X >= gtx.Dp(400)
 	p := s.th.Palette
+	s.inspectorLabels.sync(snap, s.activeInspectorTab)
+	lbls := &s.inspectorLabels
+
+	if id, ok := s.inspectorMoreMenu.Update(gtx); ok {
+		switch id {
+		case "trace":
+			s.activeInspectorTab = inspectorTabTrace
+		case "history":
+			s.activeInspectorTab = inspectorTabHistory
+		case "vmmap":
+			s.activeInspectorTab = inspectorTabVMMap
+		}
+		gtx.Execute(op.InvalidateCmd{})
+	}
+	if s.btnTabMore.Clicked(gtx) {
+		if s.inspectorMoreMenu.IsOpen() {
+			s.inspectorMoreMenu.Close()
+		} else {
+			itemLabel := func(t inspectorTab, base string) string {
+				if s.activeInspectorTab == t {
+					return "* " + base
+				}
+				return base
+			}
+			s.inspectorMoreMenu.Show(image.Point{}, []components.MenuItem{
+				{ID: "trace", Label: itemLabel(inspectorTabTrace, lbls.traceLabel)},
+				{ID: "history", Label: itemLabel(inspectorTabHistory, lbls.historyLabel)},
+				{ID: "vmmap", Label: itemLabel(inspectorTabVMMap, lbls.vmmapLabel)},
+			})
+		}
+	}
+
 	all := [...]inspectorTabItem{
 		{&s.btnTabStack, "Stack", inspectorTabStack},
 		{&s.btnTabMemory, "Memory", inspectorTabMemory},
-		{&s.btnTabDisasm, "Disasm", inspectorTabDisasm},
 		{&s.btnTabSIMD, "SIMD", inspectorTabSIMD},
-		{&s.btnTabWatch, "Watch", inspectorTabWatch},
-		{&s.btnTabVMMap, "VMMap", inspectorTabVMMap},
-		{&s.btnTabHistory, "History", inspectorTabHistory},
-		{&s.btnTabTrace, "Trace", inspectorTabTrace},
+		{&s.btnTabWatch, lbls.watchLabel, inspectorTabWatch},
+		{&s.btnTabDisasm, "Disasm", inspectorTabDisasm},
 	}
 	tabs := all[:]
 	if s.disasmMain {
 		i := tabIndex(tabs, inspectorTabDisasm)
 		tabs = slices.Delete(tabs, i, i+1)
 	}
-	// The strip scrolls when the tabs outgrow a narrow inspector. Bring the
-	// active tab into view when it changes, or when the strip gets another width.
+	// The pinned strip scrolls only when it outgrows a narrow or zoomed inspector.
 	s.inspectorTabs.Axis = layout.Horizontal
 	pos := s.inspectorTabs.Position
 	page := max(pos.Count-1, 1) // keeps a tab that was cut
@@ -1236,7 +1352,7 @@ func (s *Shell) layoutInspectorTabBar(gtx layout.Context, snap app.StateSnapshot
 	if s.btnTabsRight.Clicked(gtx) {
 		s.inspectorTabs.ScrollTo(min(pos.First+page, len(tabs)-1))
 	}
-	// While any tab is hidden both arrows stay, so the strip has one width and an
+	// While any pinned tab is hidden both arrows stay, so the strip has one width and an
 	// arrow keeps the focus at the end it scrolls to. There it is only muted.
 	arrow := func(btn *widget.Clickable, icon components.IconID, name string, hidden *bool) layout.FlexChild {
 		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -1250,29 +1366,37 @@ func (s *Shell) layoutInspectorTabBar(gtx layout.Context, snap app.StateSnapshot
 			return components.CompactIconButton(gtx, s.th, config.SectionStack, btn, icon, name, fg, false)
 		})
 	}
+	overflowActive := isOverflowInspectorTab(s.activeInspectorTab)
+	moreAccent := p.Text
+	if overflowActive || lbls.traceCount+lbls.histCount > 0 {
+		moreAccent = p.Accent
+	}
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
 			return fillMinRect(gtx, p.HeaderBg)
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			gtx = fullWidth(gtx)
-			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					arrow(&s.btnTabsLeft, components.IconChevronLeft, "Earlier tabs", &s.tabsHiddenLeft),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						dims := s.inspectorTabs.Layout(gtx, len(tabs), func(gtx layout.Context, i int) layout.Dimensions {
 							t := tabs[i]
-							return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 								return components.CompactButton(gtx, s.th, config.SectionStack, t.btn, t.label, p.Accent, s.activeInspectorTab == t.tab)
 							})
 						})
 						if width := gtx.Constraints.Max.X; s.activeInspectorTab != s.tabsShown || width != s.tabsWidth {
 							s.tabsShown, s.tabsWidth = s.activeInspectorTab, width
-							i, pos := tabIndex(tabs, s.activeInspectorTab), s.inspectorTabs.Position
-							last := pos.First + pos.Count - 1
-							if i < pos.First || i > last || (i == pos.First && pos.Offset > 0) || (i == last && pos.OffsetLast < 0) {
-								s.inspectorTabs.ScrollTo(i)
-								gtx.Execute(op.InvalidateCmd{})
+							i := tabIndex(tabs, s.activeInspectorTab)
+							if i >= 0 {
+								pos := s.inspectorTabs.Position
+								last := pos.First + pos.Count - 1
+								if i < pos.First || i > last || (i == pos.First && pos.Offset > 0) || (i == last && pos.OffsetLast < 0) {
+									s.inspectorTabs.ScrollTo(i)
+									gtx.Execute(op.InvalidateCmd{})
+								}
 							}
 						}
 						pos := s.inspectorTabs.Position
@@ -1286,10 +1410,15 @@ func (s *Shell) layoutInspectorTabBar(gtx layout.Context, snap app.StateSnapshot
 					}),
 					arrow(&s.btnTabsRight, components.IconChevronRight, "More tabs", &s.tabsHiddenRight),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						if s.activeInspectorTab != inspectorTabDisasm {
+						return layout.Inset{Left: unit.Dp(2), Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return components.CompactMenuButton(gtx, s.th, config.SectionStack, &s.btnTabMore, lbls.moreLabel, moreAccent, overflowActive)
+						})
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if !inlineDisasmPlace {
 							return layout.Dimensions{}
 						}
-						return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							return components.CompactButton(gtx, s.th, config.SectionStack, &s.btnDisasmPlace, "Open in main", p.Text, false)
 						})
 					}),

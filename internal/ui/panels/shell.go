@@ -93,8 +93,12 @@ type Shell struct {
 	diagVersion   uint64
 	revealSeq     uint64
 	followed      pausedLine
-	tutorialPtr   *app.TutorialState
-	tutorialDocID string
+	tutorialPtr         *app.TutorialState
+	tutorialDocID       string
+	learnLayout         learnLayout
+	showTutorialAnchors bool
+	concealingAnchors   bool
+	btnToggleAnchors    widget.Clickable
 	syntaxFlavor  lang.SyntaxFlavor
 	syntaxAsm     toolchain.Kind
 	syntaxTokens  []gvsyntax.Token // the highlighting; the editor keeps its own copy
@@ -154,9 +158,18 @@ type Shell struct {
 	btnSave         widget.Clickable
 	btnClearCov     widget.Clickable
 	btnToggleInlays widget.Clickable
-	btnClearLogs    widget.Clickable
-	btnConsoleMode  widget.Clickable
-	gdbConsoleMode  bool
+	btnClearLogs          widget.Clickable
+	btnConsoleMode        widget.Clickable
+	gdbConsoleMode        bool
+	consoleFilter         consoleFilter
+	consoleCache          consoleFilterCache
+	btnFilterAll          widget.Clickable
+	btnFilterIO           widget.Clickable
+	btnFilterDebug        widget.Clickable
+	btnFilterErrors       widget.Clickable
+	btnConsoleInputToggle widget.Clickable
+	consoleInputPinned    bool
+	focusConsoleInput     bool
 
 	// Inspector controls
 	activeInspectorTab inspectorTab
@@ -171,12 +184,12 @@ type Shell struct {
 	btnRegCopy         widget.Clickable
 	btnTabStack        widget.Clickable
 	btnTabMemory       widget.Clickable
-	btnTabDisasm       widget.Clickable
 	btnTabSIMD         widget.Clickable
 	btnTabWatch        widget.Clickable
-	btnTabVMMap        widget.Clickable
-	btnTabHistory      widget.Clickable
-	btnTabTrace        widget.Clickable
+	btnTabDisasm       widget.Clickable
+	btnTabMore         widget.Clickable
+	inspectorMoreMenu  components.ContextMenu
+	inspectorLabels    inspectorTabLabels
 	btnRecord          widget.Clickable
 	btnRevStep         widget.Clickable
 	btnRevNext         widget.Clickable
@@ -1013,6 +1026,8 @@ func (s *Shell) handleShortcuts(gtx layout.Context, snap app.StateSnapshot) bool
 			case s.explorer.CancelDrag():
 			case s.explorer.menu.IsOpen():
 				s.explorer.menu.Close()
+			case s.inspectorMoreMenu.IsOpen():
+				s.inspectorMoreMenu.Close()
 			case s.findBar != nil && s.findBar.Open():
 				s.findBar.Close()
 				s.applyFindDecorations()
@@ -1168,6 +1183,9 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		s.ctrl.ClearLogs()
 	case app.CmdConsoleGDBMode:
 		s.gdbConsoleMode = !s.gdbConsoleMode
+		if s.gdbConsoleMode {
+			s.consoleInputPinned = true
+		}
 		return false
 	case app.CmdOpenFolder:
 		s.explorer.OpenFolder(s.ctrl, snap.WorkspaceRoot)
@@ -1421,7 +1439,11 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		s.focusPanel(gtx, panelInspector)
 		return false
 	case app.CmdConsoleFocus:
+		s.consoleInputPinned = true
+		s.activeConsoleTab = consoleTabLogs
+		s.focusConsoleInput = true
 		gtx.Execute(key.FocusCmd{Tag: &s.consoleInput})
+		gtx.Execute(op.InvalidateCmd{})
 		return false
 	case app.CmdFileSave:
 		s.saveShownTab(snap)
@@ -1655,6 +1677,12 @@ func (s *Shell) handleClicks(gtx layout.Context) bool {
 			run(c.id)
 		}
 	}
+	if s.btnToggleAnchors.Clicked(gtx) {
+		s.showTutorialAnchors = !s.showTutorialAnchors
+		s.concealingAnchors = s.wantConcealAnchors()
+		s.rehighlight()
+		changed = true
+	}
 	if s.btnTabStack.Clicked(gtx) {
 		s.activeInspectorTab = inspectorTabStack
 	}
@@ -1666,15 +1694,6 @@ func (s *Shell) handleClicks(gtx layout.Context) bool {
 	}
 	if s.btnTabSIMD.Clicked(gtx) {
 		s.activeInspectorTab = inspectorTabSIMD
-	}
-	if s.btnTabVMMap.Clicked(gtx) {
-		s.activeInspectorTab = inspectorTabVMMap
-	}
-	if s.btnTabHistory.Clicked(gtx) {
-		s.activeInspectorTab = inspectorTabHistory
-	}
-	if s.btnTabTrace.Clicked(gtx) {
-		s.activeInspectorTab = inspectorTabTrace
 	}
 	if s.btnTabWatch.Clicked(gtx) {
 		s.activeInspectorTab = inspectorTabWatch
@@ -1860,6 +1879,7 @@ func copyText(gtx layout.Context, ctrl *app.Controller, label, text string) {
 }
 
 func (s *Shell) layoutWorkspace(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
+	s.syncLearnLayout(snap)
 	return s.explorerSplit.Layout(gtx, s.th,
 		func(gtx layout.Context) layout.Dimensions {
 			return s.panelFrame(gtx, panelExplorer, s.explorer.activeList(), func(gtx layout.Context) layout.Dimensions {
@@ -1881,7 +1901,8 @@ func (s *Shell) layoutWorkspace(gtx layout.Context, snap app.StateSnapshot) layo
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			curSnap, _ := s.refreshState()
-			return s.editorSplit.Layout(gtx, s.th,
+			beforeRatio := s.editorSplit.Ratio
+			dims := s.editorSplit.Layout(gtx, s.th,
 				func(gtx layout.Context) layout.Dimensions {
 					if s.disasmFront {
 						return s.panelFrame(gtx, panelEditor, s.disasmScrollList(curSnap), func(gtx layout.Context) layout.Dimensions {
@@ -1896,6 +1917,10 @@ func (s *Shell) layoutWorkspace(gtx layout.Context, snap app.StateSnapshot) layo
 					return s.layoutInspectorPane(gtx, curSnap)
 				},
 			)
+			if s.learnLayout.active && s.editorSplit.Ratio != beforeRatio {
+				s.learnLayout.editorDragged = true
+			}
+			return dims
 		},
 	)
 }

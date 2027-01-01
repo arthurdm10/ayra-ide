@@ -354,6 +354,11 @@ func (e *ExplorerPanel) Layout(
 	if e.btnTabLearn.Clicked(gtx) {
 		e.activeTab = explorerTabLearn
 	}
+	if e.activeTab == explorerTabLearn && e.learn.btnLessons.Clicked(gtx) {
+		e.learn.armed = actionNone
+		e.learn.showCatalog = true
+	}
+	focused := e.focusedLearn(snap)
 	if e.activeTab == explorerTabFiles {
 		e.updateTree(gtx, ctrl, snap)
 		e.handleToolbar(gtx, ctrl, snap)
@@ -381,19 +386,31 @@ func (e *ExplorerPanel) Layout(
 			return layout.Dimensions{Size: gtx.Constraints.Max}
 		},
 		func(gtx layout.Context) layout.Dimensions {
-			children := []layout.FlexChild{
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return e.layoutHeader(gtx, th, snap)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return components.HDivider(gtx, p.Border)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return e.layoutModeTabs(gtx, th)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return components.HDivider(gtx, p.Border)
-				}),
+			var children []layout.FlexChild
+			if focused {
+				children = []layout.FlexChild{
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return e.layoutLearnFocusHeader(gtx, th, snap)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.HDivider(gtx, p.Border)
+					}),
+				}
+			} else {
+				children = []layout.FlexChild{
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return e.layoutHeader(gtx, th, snap)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.HDivider(gtx, p.Border)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return e.layoutModeTabs(gtx, th)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.HDivider(gtx, p.Border)
+					}),
+				}
 			}
 
 			if e.activeTab == explorerTabOutline {
@@ -768,6 +785,41 @@ func explorerTitle(folder string) string {
 		return "No folder open"
 	}
 	return "Folder: " + folder
+}
+
+func (e *ExplorerPanel) focusedLearn(snap app.StateSnapshot) bool {
+	return e.activeTab == explorerTabLearn && snap.Tutorial != nil && snap.Tutorial.Active != nil && !e.learn.showCatalog
+}
+
+func (e *ExplorerPanel) layoutLearnFocusHeader(gtx layout.Context, th *uitheme.ResolvedTheme, snap app.StateSnapshot) layout.Dimensions {
+	p := th.Palette
+	counter := e.learn.lessonCounterText(snap.Tutorial)
+	return layout.Background{}.Layout(gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			return fillMinRect(gtx, p.HeaderBg)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			gtx = fullWidth(gtx)
+			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.CompactButtonWithIcon(gtx, th, config.SectionWorkspace, &e.learn.btnLessons, components.IconChevronLeft, "Lessons", p.Text, false)
+					}),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						l := th.Label(config.SectionWorkspace, font.Normal, counter)
+						l.Color = p.TextMuted
+						l.MaxLines = 1
+						return l.Layout(gtx)
+					}),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.CompactButton(gtx, th, config.SectionWorkspace, &e.btnTabFiles, "Files", p.TextMuted, false)
+					}),
+				)
+			})
+		},
+	)
 }
 
 func (e *ExplorerPanel) layoutHeader(gtx layout.Context, th *uitheme.ResolvedTheme, snap app.StateSnapshot) layout.Dimensions {
