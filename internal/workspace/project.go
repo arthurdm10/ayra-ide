@@ -31,6 +31,13 @@ const (
 	maxSymlinkHops        = 40
 )
 
+// Values of ProjectConfig.Machine: what the program is when it runs directly on
+// the machine instead of on Linux.
+const (
+	MachineBootSector = "boot-sector" // the BIOS loads it from a disk
+	MachineKernel     = "kernel"      // the emulator loads the ELF file by its PVH note
+)
+
 var (
 	// ErrPathOutsideRoot reports that a relative path or symlink escapes the
 	// workspace root directory.
@@ -51,6 +58,8 @@ type ProjectConfig struct {
 	ExtraLinkFlags []string `json:"extra_link_flags,omitempty"`
 	LinkLibc       bool     `json:"link_libc,omitzero"`
 	TestsDir       string   `json:"tests_dir,omitempty"` // testcase directory; "tests" when empty
+	// Machine is MachineBootSector, MachineKernel or "" for a Linux program.
+	Machine string `json:"machine,omitempty"`
 	// DisableAI turns AI Explain off for this project. There is no field to
 	// turn it on: a project file is untrusted. LoadProjectConfig also sets it for
 	// a misspelled key.
@@ -118,11 +127,12 @@ func SafeJoin(root, rel string) (absPath, cleanRel string, err error) {
 
 // NormalizeProjectConfig validates and normalizes cfg relative to root.
 //
-// Unsupported assembler names, escaping entry files, and escaping or absolute
+// Unsupported assembler and machine names, escaping entry files, and escaping or absolute
 // include paths are dropped with human-readable warnings rather than failing.
 // TestsDir and IncludePaths permit "." for the workspace root, and IncludePaths
 // is deduplicated in order. ExtraAsmFlags and ExtraLinkFlags drop blank elements while Args is
-// preserved verbatim because empty arguments can be intentional.
+// preserved verbatim because empty arguments can be intentional. LinkLibc is
+// turned off for a machine, which has no libc to call.
 func NormalizeProjectConfig(root string, cfg ProjectConfig) (ProjectConfig, []string) {
 	out := cfg.Clone()
 	var warnings []string
@@ -134,6 +144,19 @@ func NormalizeProjectConfig(root string, cfg ProjectConfig) (ProjectConfig, []st
 		asm = ""
 	}
 	out.Assembler = asm
+
+	out.Machine = strings.ToLower(strings.TrimSpace(out.Machine))
+	switch out.Machine {
+	case "":
+	case MachineBootSector, MachineKernel:
+		if out.LinkLibc {
+			warnings = append(warnings, fmt.Sprintf("link_libc in %s does not work with machine %q; ignoring link_libc", ProjectFileName, out.Machine))
+			out.LinkLibc = false
+		}
+	default:
+		warnings = append(warnings, fmt.Sprintf("unsupported machine %q in %s; ignoring", cfg.Machine, ProjectFileName))
+		out.Machine = ""
+	}
 
 	entry := strings.TrimSpace(out.EntryFile)
 	if entry != "" {

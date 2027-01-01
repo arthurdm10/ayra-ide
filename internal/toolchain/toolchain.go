@@ -39,6 +39,12 @@ const (
 	KindClang Kind = "clang" // GAS syntax, assembled by LLVM
 )
 
+// Values of BuildRequest.Machine.
+const (
+	MachineBootSector = "boot-sector" // a disk image the BIOS boots
+	MachineKernel     = "kernel"      // an ELF file QEMU loads by its PVH note
+)
+
 // BuildRequest describes the assembly source, include search directories,
 // linker mode, and optional extra assembler/linker flags passed to a Backend.
 type BuildRequest struct {
@@ -49,6 +55,10 @@ type BuildRequest struct {
 	ExtraAsm     []string
 	ExtraLink    []string
 	LinkLibc     bool // link with `gcc -no-pie -g` (libc main) instead of `ld`
+	// Machine is MachineBootSector or MachineKernel for a program that runs
+	// without an operating system, and "" for a Linux program. LinkLibc must be
+	// false with it.
+	Machine string
 }
 
 // BuildResult holds the paths, metadata, and combined tool output produced by
@@ -70,6 +80,9 @@ type BuildResult struct {
 	// turns into per-line machine-code bytes. It is empty when the build failed
 	// and for Clang, which writes no listing.
 	ListingPath string
+	// ImagePath is the disk image of a MachineBootSector build inside WorkDir, and
+	// empty for every other build. BinaryPath then only holds the symbols.
+	ImagePath string
 }
 
 // Cleanup removes the temporary build directory created for this build result.
