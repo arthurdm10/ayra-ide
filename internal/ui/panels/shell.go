@@ -1408,15 +1408,11 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		s.focusPanel(gtx, panelRegisters)
 		return false
 	case app.CmdFocusStack:
-		s.inspectorHidden = false
-		s.binaryDock.showCPU = true
-		s.activeInspectorTab = inspectorTabStack
+		s.showInspectorTab(inspectorTabStack)
 		s.focusPanel(gtx, panelInspector)
 		return false
 	case app.CmdFocusMemory:
-		s.inspectorHidden = false
-		s.binaryDock.showCPU = true
-		s.activeInspectorTab = inspectorTabMemory
+		s.showInspectorTab(inspectorTabMemory)
 		s.focusPanel(gtx, panelInspector)
 		return false
 	case app.CmdFocusDisassembly:
@@ -1424,34 +1420,24 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		s.focusPanel(gtx, panelEditor)
 		return false
 	case app.CmdFocusSIMD:
-		s.inspectorHidden = false
-		s.binaryDock.showCPU = true
-		s.activeInspectorTab = inspectorTabSIMD
+		s.showInspectorTab(inspectorTabSIMD)
 		s.focusPanel(gtx, panelInspector)
 		return false
 	case app.CmdFocusWatchpoints:
-		s.inspectorHidden = false
-		s.binaryDock.showCPU = true
-		s.activeInspectorTab = inspectorTabWatch
+		s.showInspectorTab(inspectorTabWatch)
 		s.watchList.ScrollTo(watchpointFormRow(snap))
 		s.focusPanel(gtx, panelInspector)
 		return false
 	case app.CmdFocusHistory:
-		s.inspectorHidden = false
-		s.binaryDock.showCPU = true
-		s.activeInspectorTab = inspectorTabHistory
+		s.showInspectorTab(inspectorTabHistory)
 		s.focusPanel(gtx, panelInspector)
 		return false
 	case app.CmdFocusTrace:
-		s.inspectorHidden = false
-		s.binaryDock.showCPU = true
-		s.activeInspectorTab = inspectorTabTrace
+		s.showInspectorTab(inspectorTabTrace)
 		s.focusPanel(gtx, panelInspector)
 		return false
 	case app.CmdFocusVMMap:
-		s.inspectorHidden = false
-		s.binaryDock.showCPU = true
-		s.activeInspectorTab = inspectorTabVMMap
+		s.showInspectorTab(inspectorTabVMMap)
 		s.focusPanel(gtx, panelInspector)
 		return false
 	case app.CmdConsoleFocus:
@@ -1853,7 +1839,7 @@ func (s *Shell) handleClicks(gtx layout.Context, snap app.StateSnapshot) bool {
 			expr := fmt.Sprintf("0x%x", snap.Debug.Disasm[i].Address)
 			s.memInput.SetText(expr)
 			s.ctrl.JumpMemory(expr)
-			s.activeInspectorTab = inspectorTabMemory
+			s.showInspectorTab(inspectorTabMemory)
 			changed = true
 		}
 	}
@@ -1928,6 +1914,14 @@ func (s *Shell) afterExplorer() {
 		s.explorer.closedPrompt = false
 		s.focusEditor = true
 	}
+}
+
+// showInspectorTab brings tab on display, also when the inspector is closed or
+// the Binary Context is in its place.
+func (s *Shell) showInspectorTab(tab inspectorTab) {
+	s.inspectorHidden = false
+	s.binaryDock.showCPU = true
+	s.activeInspectorTab = tab
 }
 
 func (s *Shell) layoutWorkspace(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {

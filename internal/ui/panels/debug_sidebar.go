@@ -164,9 +164,8 @@ func (s *Shell) layoutDebugSidebar(gtx layout.Context, snap app.StateSnapshot) l
 		s.bpDialog.Open(s.loadedTabID, line, opts)
 	}
 	if ds.btnWPAdd.Clicked(gtx) {
-		s.inspectorHidden = false
-		s.binaryDock.showCPU = true
-		s.activeInspectorTab = inspectorTabWatch
+		s.showInspectorTab(inspectorTabWatch)
+		s.watchList.ScrollTo(watchpointFormRow(snap))
 		gtx.Execute(key.FocusCmd{Tag: &s.watchExprInput})
 	}
 	if ds.btnCatch.Clicked(gtx) {

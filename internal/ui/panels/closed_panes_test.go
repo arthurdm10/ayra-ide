@@ -2,6 +2,7 @@ package panels
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/arthurdm10/ayra-ide/internal/app"
 	"github.com/arthurdm10/ayra-ide/internal/filedialog"
+	"github.com/arthurdm10/ayra-ide/internal/workspace"
 )
 
 // What a file dialog gave must show although the explorer is not drawn.
@@ -47,4 +49,30 @@ func TestCommandsOpenTheSidebarTheyShowIn(t *testing.T) {
 			assert.Equal(t, tab, ts.shell.explorer.activeTab)
 		})
 	}
+}
+
+func TestTraceOpensTheInspector(t *testing.T) {
+	ts := newTestShell(t, nil)
+	s := ts.shell
+	s.inspectorHidden = true
+	ts.command(app.CmdTraceLine)
+	assert.False(t, s.inspectorHidden)
+	assert.Equal(t, inspectorTabTrace, s.activeInspectorTab)
+	assert.True(t, ts.focused(&s.traceCols))
+}
+
+func TestAddWatchpointShowsItsForm(t *testing.T) {
+	ts := newTestShell(t, nil)
+	s := ts.shell
+	for i := range 30 { // more than the tab shows
+		require.NoError(t, ts.ctrl.SetValue(workspace.SavedValue{}, workspace.SavedValue{Expr: fmt.Sprintf("[rsi+%d]", i), Type: "hex", Size: 8}))
+	}
+	s.inspectorHidden = true
+	s.explorer.activeTab = explorerTabDebug
+	ts.settle()
+	s.debugSide.btnWPAdd.Click()
+	ts.settle()
+	assert.False(t, s.inspectorHidden)
+	assert.Contains(t, labels(&ts.router), "Add Watchpoint")
+	assert.True(t, ts.focused(&s.watchExprInput))
 }
