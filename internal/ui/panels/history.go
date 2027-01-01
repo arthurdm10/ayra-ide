@@ -184,27 +184,82 @@ func (s *Shell) layoutHistoryBanner(gtx layout.Context, snap app.StateSnapshot) 
 	})
 }
 
-// layoutFlagReasonsBanner explains each flag the last forward instruction
-// changed in plain language.
+// isMinorFlag reports whether flag is hidden by default in the compact flag
+// explainer banner.
+func isMinorFlag(flag string) bool {
+	return flag == "PF" || flag == "AF"
+}
+
+// layoutFlagReasonsBanner explains the flags the last forward instruction
+// changed in plain language. Minor flags (PF, AF) stay collapsed behind a
+// toggle button by default to keep register list height steady.
 func (s *Shell) layoutFlagReasonsBanner(gtx layout.Context, reasons []debug.FlagReason) layout.Dimensions {
+	if s.btnToggleMinorFlags.Clicked(gtx) {
+		s.showMinorFlags = !s.showMinorFlags
+	}
+	var hasPF, hasAF bool
+	for _, r := range reasons {
+		switch r.Flag {
+		case "PF":
+			hasPF = true
+		case "AF":
+			hasAF = true
+		}
+	}
+	hasMinor := hasPF || hasAF
+	toggleLabel := ""
+	if hasMinor {
+		switch {
+		case s.showMinorFlags && hasPF && hasAF:
+			toggleLabel = "Hide PF/AF"
+		case s.showMinorFlags && hasPF:
+			toggleLabel = "Hide PF"
+		case s.showMinorFlags:
+			toggleLabel = "Hide AF"
+		case hasPF && hasAF:
+			toggleLabel = "+ PF/AF"
+		case hasPF:
+			toggleLabel = "+ PF"
+		default:
+			toggleLabel = "+ AF"
+		}
+	}
 	p := s.th.Palette
-	children := []layout.FlexChild{
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return components.Pill(gtx, s.th, config.SectionRegisters, "FLAGS", p.PanelBg, p.Accent)
-				}),
+	var buf [10]layout.FlexChild
+	children := buf[:0]
+	children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		var hdr [5]layout.FlexChild
+		h := hdr[:0]
+		h = append(h,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return components.Pill(gtx, s.th, config.SectionRegisters, "FLAGS", p.PanelBg, p.Accent)
+			}),
+			layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				l := s.th.Label(config.SectionRegisters, font.SemiBold, "changed by "+reasons[0].Insn)
+				l.Color = p.Text
+				l.MaxLines = 1
+				return l.Layout(gtx)
+			}),
+		)
+		if hasMinor {
+			h = append(h,
 				layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					l := s.th.Label(config.SectionRegisters, font.SemiBold, "changed by "+reasons[0].Insn)
-					l.Color = p.Text
-					l.MaxLines = 1
-					return l.Layout(gtx)
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					accent := p.TextMuted
+					if s.showMinorFlags {
+						accent = p.Accent
+					}
+					return components.CompactButton(gtx, s.th, config.SectionRegisters, &s.btnToggleMinorFlags, toggleLabel, accent, s.showMinorFlags)
 				}),
 			)
-		}),
-	}
+		}
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, h...)
+	}))
 	for _, r := range reasons {
+		if isMinorFlag(r.Flag) && !s.showMinorFlags {
+			continue
+		}
 		bit := 0
 		if r.Set {
 			bit = 1

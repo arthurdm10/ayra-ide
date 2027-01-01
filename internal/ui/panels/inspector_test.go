@@ -218,9 +218,82 @@ func TestRegisterColumns(t *testing.T) {
 	regs := []debug.RegisterEntry{{Name: "RAX", Value: 1 << 63}}
 	full := ts.shell.fitRegColumns(gtx, regs, 1<<20)
 	tight := ts.shell.fitRegColumns(gtx, regs, full.w[0]+full.w[1]+2*full.gap+40)
-	assert.Equal(t, full.w[0], tight.w[0], "tight widths = %v, want only hidden BIN narrower than %v", tight.w, full.w)
-	assert.Equal(t, full.w[1], tight.w[1], "tight widths = %v, want only hidden BIN narrower than %v", tight.w, full.w)
-	assert.Equal(t, 40, tight.w[2], "tight widths = %v, want only hidden BIN narrower than %v", tight.w, full.w)
+	assert.Equal(t, full.w[0], tight.w[0], "tight widths = %v, want %v", tight.w, full.w)
+	assert.Equal(t, full.w[1], tight.w[1], "tight widths = %v, want %v", tight.w, full.w)
+	assert.Zero(t, full.w[regColumnBin], "hidden BIN reserves no width")
+	assert.Zero(t, tight.w[regColumnBin], "hidden BIN reserves no width")
+}
+
+func TestDimHexPrefixRunes(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want int
+	}{
+		{"0x0000000000000000", 17},
+		{"0x0000000000000042", 16},
+		{"0x00007FFFFFFFE042", 6},
+		{"0xFFFFFFFFFFFFFFFF", 2},
+		{"12345", 0},
+		{"0x", 0},
+	} {
+		assert.Equal(t, tc.want, dimHexPrefixRunes(tc.in), "dimHexPrefixRunes(%q)", tc.in)
+	}
+}
+
+func TestRegisterHeaderFormatChipsAndZeroHiddenWidth(t *testing.T) {
+	ts := newTestShell(t, nil)
+	startStoppedWithRichSnap(t, ts, debug.Snapshot{
+		Line: 1,
+		RIP:  0x401000,
+		Registers: []debug.RegisterEntry{
+			{Name: "RAX", Value: 0x42},
+			{Name: "RIP", Value: 0x401000},
+		},
+	})
+	ts.settle()
+	// Format toggle chips live in the REGISTERS header row (same vertical band as REGISTERS and its Copy button on wide screens).
+	nodes := map[input.SemanticID]input.SemanticNode{}
+	var regLabel, regCopy image.Rectangle
+	for _, n := range ts.router.AppendSemantics(nil) {
+		nodes[n.ID] = n
+		if n.Desc.Label == "REGISTERS" {
+			regLabel = n.Desc.Bounds
+		}
+	}
+	for _, n := range nodes {
+		if n.Desc.Label != "Copy" {
+			continue
+		}
+		target := n
+		for target.ID != 0 && target.Desc.Gestures&input.ClickGesture == 0 {
+			target = nodes[target.ParentID]
+		}
+		if target.ID != 0 && (regCopy.Empty() || target.Desc.Bounds.Min.Y < regCopy.Min.Y) {
+			regCopy = target.Desc.Bounds
+		}
+	}
+	require.False(t, regLabel.Empty(), "REGISTERS label not found")
+	require.False(t, regCopy.Empty(), "REGISTERS Copy button not found")
+	assert.Less(t, regLabel.Min.Y, regCopy.Max.Y, "REGISTERS shares title row with Copy")
+	assert.Equal(t, regCopy.Min.Y, ts.lastBounds("HEX").Min.Y, "HEX chip shares REGISTERS title row")
+	assert.Equal(t, regCopy.Min.Y, ts.lastBounds("DEC").Min.Y, "DEC chip shares REGISTERS title row")
+	assert.Equal(t, regCopy.Min.Y, ts.lastBounds("BIN").Min.Y, "BIN chip shares REGISTERS title row")
+
+	// Toggle BIN on and back off through header chip.
+	ts.shell.regCols.btns[regColumnBin].Click()
+	ts.settle()
+	assert.False(t, ts.shell.regCols.hidden[regColumnBin])
+	ts.shell.regCols.btns[regColumnBin].Click()
+	ts.settle()
+	assert.True(t, ts.shell.regCols.hidden[regColumnBin])
+
+	// Edit RAX stays focusable and clickable even when resting cue is hidden.
+	ts.focus(&ts.shell.regEditBtns[0])
+	ts.settle()
+	assert.True(t, ts.focused(&ts.shell.regEditBtns[0]))
+	ts.shell.regEditBtns[0].Click()
+	ts.settle()
+	assert.Equal(t, 0, ts.shell.regEditIdx)
 }
 
 func TestHiddenRegisterColumnShowsNoValues(t *testing.T) {
@@ -246,7 +319,8 @@ func TestHiddenRegisterColumnShowsNoValues(t *testing.T) {
 	ts.shell.regCols = newRegColumns()
 	small := ts.shell.fitRegColumns(gtx, []debug.RegisterEntry{{Value: 0}}, 1<<20)
 	large := ts.shell.fitRegColumns(gtx, []debug.RegisterEntry{{Value: 1 << 63}}, 1<<20)
-	assert.Equal(t, small.w[regColumnBin], large.w[regColumnBin], "a hidden column is as wide as its heading, whatever the values")
+	assert.Zero(t, small.w[regColumnBin], "a hidden column reserves no width")
+	assert.Zero(t, large.w[regColumnBin], "a hidden column reserves no width")
 }
 
 // assertWholeButtons checks that no labeled button is cut or wrapped at w×h: each

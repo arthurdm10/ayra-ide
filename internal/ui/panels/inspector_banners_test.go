@@ -502,7 +502,7 @@ func TestBannersAllShowInTallPane(t *testing.T) {
 	ts.focus(&ts.shell.flagBtns[6])
 	ts.router.MoveFocus(key.FocusForward)
 	ts.settle()
-	assert.True(t, ts.focused(&ts.shell.btnRegCopy), "nothing to scroll, so no Tab stop for the banners")
+	assert.True(t, ts.focused(&ts.shell.regCols.btns[0]), "nothing to scroll, so no Tab stop for the banners")
 }
 
 // In a short window the banners take from the registers only: the tabs below
@@ -544,16 +544,56 @@ func TestBannerFocusMovesToRegistersWhenTheyFit(t *testing.T) {
 	assert.True(t, ts.focused(&ts.shell.regFocus), "the registers take the focus")
 }
 
-// The column headings scroll with the banners in a short column, so Tab has to
-// bring them into view.
+// The column chips sit in the register header, which scrolls with the banners
+// in a short column, so Tab has to bring them into view.
 func TestShortInspectorRevealsFocusedColumnHeading(t *testing.T) {
 	height := memoryShell(t, 4000, 2000, 2).lastBounds("HEX").Dy()
 	ts := memoryShell(t, 1280, 800, 2, withBanners)
 	hex := &ts.shell.regCols.btns[0]
-	ts.focus(&ts.shell.btnRegCopy)
+	ts.focus(&ts.shell.flagBtns[6])
 	ts.router.MoveFocus(key.FocusForward)
 	ts.router.RevealFocus(image.Rect(0, 0, ts.w, ts.h))
 	ts.settle()
-	require.True(t, ts.focused(hex), "Tab goes from Copy to the first heading")
+	require.True(t, ts.focused(hex), "Tab goes from the last flag to HEX")
 	ts.assertShown(hex, "HEX", height, "focused heading")
+}
+
+func TestFlagReasonsBannerHidesMinorFlagsByDefaultAndToggles(t *testing.T) {
+	ts := memoryShell(t, 1280, 800, 1, func(snap *debug.Snapshot) {
+		snap.FlagReasons = []debug.FlagReason{
+			{Flag: "CF", Insn: "add rbx, 4", Set: false, Reason: "no carry"},
+			{Flag: "PF", Insn: "add rbx, 4", Set: false, Reason: "odd parity"},
+			{Flag: "AF", Insn: "add rbx, 4", Set: true, Reason: "half carry"},
+			{Flag: "SF", Insn: "add rbx, 4", Set: false, Reason: "positive"},
+		}
+	})
+	got := labels(&ts.router)
+	assert.Contains(t, got, "CF=0  no carry")
+	assert.Contains(t, got, "SF=0  positive")
+	assert.Contains(t, got, "+ PF/AF")
+	assert.NotContains(t, got, "PF=0  odd parity")
+	assert.NotContains(t, got, "AF=1  half carry")
+
+	ts.shell.btnToggleMinorFlags.Click()
+	ts.settle()
+	got = labels(&ts.router)
+	assert.Contains(t, got, "Hide PF/AF")
+	assert.Contains(t, got, "PF=0  odd parity")
+	assert.Contains(t, got, "AF=1  half carry")
+
+	ts.shell.btnToggleMinorFlags.Click()
+	ts.settle()
+	got = labels(&ts.router)
+	assert.Contains(t, got, "+ PF/AF")
+	assert.NotContains(t, got, "PF=0  odd parity")
+
+	// Minor-only stop renders a compact header row with the toggle.
+	tsMinor := memoryShell(t, 1280, 800, 1, func(snap *debug.Snapshot) {
+		snap.FlagReasons = []debug.FlagReason{
+			{Flag: "PF", Insn: "add rax, 1", Set: true, Reason: "even parity"},
+		}
+	})
+	gotMinor := labels(&tsMinor.router)
+	assert.Contains(t, gotMinor, "+ PF")
+	assert.NotContains(t, gotMinor, "PF=1  even parity")
 }

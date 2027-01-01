@@ -15,6 +15,7 @@ import (
 	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
+	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -281,6 +282,7 @@ func (s *Shell) fitInspectorSplit(gtx layout.Context, snap app.StateSnapshot, ro
 func (s *Shell) lowerHasFocus(gtx layout.Context) bool {
 	for _, tag := range [...]event.Tag{
 		&s.regFocus, &s.regEditInput, &s.btnRegCopy, &s.regCols.top.tag, &s.btnHistBannerLive,
+		&s.btnToggleMinorFlags,
 		&s.regCols.btns[0], &s.regCols.btns[1], &s.regCols.btns[2],
 	} {
 		if gtx.Focused(tag) {
@@ -298,7 +300,7 @@ func (s *Shell) lowerHasFocus(gtx layout.Context) bool {
 		&s.memInput, &s.memWriteAddr, &s.memWriteHex, &s.btnMemWrite,
 		&s.btnMemRSP, &s.btnMemRBP, &s.btnMemRIP, &s.btnMemRSI, &s.btnMemRDI,
 		&s.btnMemG1, &s.btnMemG2, &s.btnMemG4, &s.btnMemG8, &s.btnMemASCII,
-		&s.btnSIMDFmt, &s.simdEditInput,
+		&s.btnSIMDFmt, &s.btnSIMDLanesPrev, &s.btnSIMDLanesNext, &s.simdEditInput,
 		&s.watchExprInput, &s.btnWatchAdd, &s.btnWatchW1, &s.btnWatchW2, &s.btnWatchW4, &s.btnWatchW8,
 		&s.btnWatchKW, &s.btnWatchKR, &s.btnWatchKA,
 		&s.btnHistPrev, &s.btnHistNext, &s.btnHistLive,
@@ -1125,41 +1127,34 @@ func (s *Shell) regListInUse(gtx layout.Context) bool {
 		slices.ContainsFunc(s.regValRows, pressed) || slices.ContainsFunc(s.regEditBtns, pressed)
 }
 
-// layoutRegistersHeader draws the title of the registers and the headings of
-// their columns.
+// layoutRegistersHeader draws the title of the registers with inline format
+// toggle chips and the Copy action.
 func (s *Shell) layoutRegistersHeader(gtx layout.Context, tbl registerTable) layout.Dimensions {
-	divider := layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return components.HDivider(gtx, s.th.Palette.Border)
-	})
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(s.layoutRegistersTitle),
-		divider,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			padLeft, _ := tbl.sides()
-			return layout.Inset{Top: unit.Dp(3), Bottom: unit.Dp(3), Left: padLeft}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-					layout.Rigid(layout.Spacer{Width: tbl.markWidth()}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Dimensions{Size: image.Pt(min(tbl.nameW, gtx.Constraints.Max.X), 0)}
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return s.regCols.layout(gtx, tbl.head, func(gtx layout.Context, col int) layout.Dimensions {
-							shown := !s.regCols.hidden[col]
-							if one, ok := s.regCols.one(); ok && tbl.compact {
-								shown = col == one
-							}
-							return components.ColumnToggle(gtx, s.th, config.SectionRegisters, &s.regCols.btns[col], regColumnModes[col].String(), shown)
-						})
-					}),
-				)
-			})
+			return s.layoutRegistersTitle(gtx, tbl)
 		}),
-		divider,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.HDivider(gtx, s.th.Palette.Border)
+		}),
 	)
 }
 
-func (s *Shell) layoutRegistersTitle(gtx layout.Context) layout.Dimensions {
+func (s *Shell) layoutRegistersTitle(gtx layout.Context, tbl registerTable) layout.Dimensions {
 	p := s.th.Palette
+	chip := func(col int) layout.Widget {
+		return func(gtx layout.Context) layout.Dimensions {
+			shown := !s.regCols.hidden[col]
+			if one, ok := s.regCols.one(); ok && tbl.compact {
+				shown = col == one
+			}
+			accent := p.TextMuted
+			if shown {
+				accent = p.Accent
+			}
+			return components.CompactButton(gtx, s.th, config.SectionRegisters, &s.regCols.btns[col], regColumnModes[col].String(), accent, shown)
+		}
+	}
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
 			return fillMinRect(gtx, p.HeaderBg)
@@ -1168,12 +1163,18 @@ func (s *Shell) layoutRegistersTitle(gtx layout.Context) layout.Dimensions {
 			gtx = fullWidth(gtx)
 			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(10), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						l := s.th.Label(config.SectionRegisters, font.Bold, "REGISTERS")
-						l.Color = p.TextMuted
-						return l.Layout(gtx)
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return components.Flow(gtx, 4,
+							func(gtx layout.Context) layout.Dimensions {
+								l := s.th.Label(config.SectionRegisters, font.Bold, "REGISTERS")
+								l.Color = p.TextMuted
+								l.MaxLines = 1
+								return l.Layout(gtx)
+							},
+							chip(0), chip(1), chip(2),
+						)
 					}),
-					layout.Flexed(1, flexSpacer),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return components.CompactButton(gtx, s.th, config.SectionRegisters, &s.btnRegCopy, "Copy", p.Text, false)
 					}),
@@ -1383,9 +1384,31 @@ func (s *Shell) layoutRegisterRows(gtx layout.Context, tbl registerTable) layout
 							if !canEdit || !debug.IsWritableRegister(r.Name) || s.regEditIdx == i {
 								return layout.Dimensions{}
 							}
-							return s.regEditBtns[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							btn := &s.regEditBtns[i]
+							rowHovered := s.regValRows[i].Hovered() || btn.Hovered()
+							rowFocused := gtx.Focused(&s.regValRows[i]) || gtx.Focused(btn)
+							showCue := rowHovered || rowFocused
+							btnFocused := gtx.Focused(btn)
+							return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 								return layout.Inset{Left: unit.Dp(4), Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return components.Mark(gtx, components.IconEdit, s.th.Section(config.SectionRegisters).Size, p.TextMuted, "Edit "+r.Name)
+									sz := s.th.Section(config.SectionRegisters).Size
+									if !showCue {
+										px := max(gtx.Sp(sz), 1)
+										px = max(min(px, min(gtx.Constraints.Max.X, gtx.Constraints.Max.Y)), 1)
+										dims := layout.Dimensions{Size: image.Pt(px, px)}
+										defer clip.Rect{Max: dims.Size}.Push(gtx.Ops).Pop()
+										semantic.LabelOp("Edit " + r.Name).Add(gtx.Ops)
+										return dims
+									}
+									col := p.TextMuted
+									if btn.Hovered() || btnFocused {
+										col = p.Accent
+									}
+									dims := components.Mark(gtx, components.IconEdit, sz, col, "Edit "+r.Name)
+									if btnFocused {
+										strokeInsetRect(gtx.Ops, dims.Size, max(gtx.Dp(s.th.FocusRingWidth), 1), p.FocusRing)
+									}
+									return dims
 								})
 							})
 						}),

@@ -216,22 +216,28 @@ type Shell struct {
 	watchRemoveBtns []widget.Clickable
 
 	// SIMD inspector controls
-	btnSIMDFmt    widget.Clickable
-	simdList      widget.List
-	simdLaneBtns  [][]widget.Clickable
-	simdEditReg   string
-	simdEditLane  int
-	simdEditInput widget.Editor
-	regValRows    []widget.Clickable
-	regEditBtns   []widget.Clickable
-	regCols       regColumns
-	regSplit      regSplit
-	regEditIdx    int
-	regEditName   string
-	regEditInput  widget.Editor
-	flagBtns      [7]widget.Clickable
-	stack         stackView
-	guardText     guardBanner
+	btnSIMDFmt       widget.Clickable
+	btnSIMDLanesPrev widget.Clickable
+	btnSIMDLanesNext widget.Clickable
+	simdList         widget.List
+	simdLaneBtns     [][]widget.Clickable
+	simdFirstLane    int
+	simdCols         simdColCache
+	simdEditReg      string
+	simdEditLane     int
+	simdEditInput    widget.Editor
+	regValRows       []widget.Clickable
+	regEditBtns      []widget.Clickable
+	regCols          regColumns
+	regSplit         regSplit
+	regEditIdx       int
+	regEditName      string
+	regEditInput     widget.Editor
+	flagBtns         [7]widget.Clickable
+	showMinorFlags      bool
+	btnToggleMinorFlags widget.Clickable
+	stack               stackView
+	guardText           guardBanner
 
 	// Memory/Hex inspector controls
 	memInput     widget.Editor

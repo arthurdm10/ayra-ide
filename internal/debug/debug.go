@@ -192,12 +192,15 @@ type StackSlot struct {
 }
 
 // SIMDRegister captures one vector register's raw little-endian bytes and
-// whether any byte changed since the previous stopped snapshot.
+// whether any byte changed since the previous stopped snapshot. PrevBytes
+// holds the prior stop's bytes when Changed is true and a prior snapshot
+// existed.
 type SIMDRegister struct {
-	Name    string
-	Width   int // 16 (XMM), 32 (YMM), or 64 (ZMM)
-	Bytes   []byte
-	Changed bool
+	Name      string
+	Width     int // 16 (XMM), 32 (YMM), or 64 (ZMM)
+	Bytes     []byte
+	PrevBytes []byte
+	Changed   bool
 }
 
 // MemoryRegion holds a contiguous address read with per-byte validity so

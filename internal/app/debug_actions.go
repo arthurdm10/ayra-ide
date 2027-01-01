@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"fmt"
@@ -1321,7 +1322,8 @@ func cloneDebugSnapshot(in debug.Snapshot) debug.Snapshot {
 	if len(in.SIMD) > 0 {
 		out.SIMD = make([]debug.SIMDRegister, len(in.SIMD))
 		for i, sr := range in.SIMD {
-			sr.Bytes = slices.Clone(sr.Bytes)
+			sr.Bytes = bytes.Clone(sr.Bytes)
+			sr.PrevBytes = bytes.Clone(sr.PrevBytes)
 			out.SIMD[i] = sr
 		}
 	}
