@@ -84,7 +84,7 @@ type lineNumberGutter struct {
 var _ gutter.InteractiveGutter = (*lineNumberGutter)(nil)
 
 func newLineNumberGutter(bp *BreakpointGutter) *lineNumberGutter {
-	return &lineNumberGutter{LineNumberProvider: providers.NewLineNumberProviderWithMinDigits(3), bp: bp}
+	return &lineNumberGutter{LineNumberProvider: providers.NewLineNumberProviderWithMinDigits(2), bp: bp}
 }
 
 // HandleClick toggles or edits the breakpoint on the clicked 0-based line.
@@ -103,7 +103,7 @@ func (g *lineNumberGutter) Layout(gtx layout.Context, ctx gutter.GutterContext) 
 
 func (g *lineNumberGutter) Width(gtx layout.Context, shaper *text.Shaper, params text.Parameters, lineCount int) unit.Dp {
 	if g.font != params.Font || g.pxPerEm != params.PxPerEm || g.pxPerDp != gtx.Metric.PxPerDp {
-		g.LineNumberProvider = providers.NewLineNumberProviderWithMinDigits(3)
+		g.LineNumberProvider = providers.NewLineNumberProviderWithMinDigits(2)
 		g.font, g.pxPerEm, g.pxPerDp = params.Font, params.PxPerEm, gtx.Metric.PxPerDp
 	}
 	return g.LineNumberProvider.Width(gtx, shaper, params, lineCount)

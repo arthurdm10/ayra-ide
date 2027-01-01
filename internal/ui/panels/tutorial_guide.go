@@ -55,6 +55,9 @@ func (s *Shell) syncLearnLayout(snap app.StateSnapshot) {
 		target := tut.Active.FocusTarget
 		if target != ll.lastTarget {
 			ll.lastTarget = target
+			if id, _, ok := tutorialCalloutTarget(tut); ok && (id == panelRegisters || id == panelInspector) {
+				s.inspectorHidden = false
+			}
 			if !ll.editorDragged {
 				switch target {
 				case "registers", "stack", "memory", "simd", "watch", "trace":

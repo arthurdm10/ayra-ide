@@ -96,7 +96,7 @@ func (g *BreakpointGutter) Priority() int { return 200 }
 // Width returns the horizontal width reserved for breakpoint and RIP markers;
 // the Gio metric applies the UI scale.
 func (g *BreakpointGutter) Width(_ layout.Context, _ *text.Shaper, _ text.Parameters, _ int) unit.Dp {
-	return unit.Dp(18)
+	return unit.Dp(16)
 }
 
 // HandleClick toggles the breakpoint on the clicked 0-based editor line via

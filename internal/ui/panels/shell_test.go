@@ -1118,6 +1118,7 @@ func TestShellResizableSplitsLayout(t *testing.T) {
 			})
 
 			shell := NewShell(ctrl, uitheme.NewFontRegistry())
+			shell.inspectorHidden = false // it starts closed
 			defer shell.Close()
 
 			var router input.Router

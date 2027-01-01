@@ -57,6 +57,7 @@ func TestShellListingLeavesTheSource(t *testing.T) {
 	ctrl.RunBuildAndExec("", "main.s")
 	waitUntilTrue(t, "listing", func() bool { snap := ctrl.Snapshot(); return !snap.Busy && snap.Listing != nil })
 	shell := NewShell(ctrl, uitheme.NewFontRegistry())
+	shell.inspectorHidden = false // it starts closed
 	t.Cleanup(shell.Close)
 
 	var router input.Router

@@ -6,6 +6,7 @@ import (
 	"github.com/arthurdm10/ayra-ide/internal/app"
 	"github.com/arthurdm10/ayra-ide/internal/config"
 	"github.com/arthurdm10/ayra-ide/internal/debug"
+	uitheme "github.com/arthurdm10/ayra-ide/internal/ui/theme"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -133,4 +134,32 @@ func TestLearnGivesTheSidebarWidthBack(t *testing.T) {
 	s.explorer.activeTab = explorerTabFiles
 	ts.settle()
 	assert.InDelta(t, before, s.explorerSplit.Ratio, 1e-4)
+}
+
+func TestInspectorStartsClosed(t *testing.T) {
+	ts := newTestShell(t, nil)
+	s := NewShell(ts.ctrl, uitheme.NewFontRegistry())
+	t.Cleanup(s.Close)
+	ts.shell = s
+	ts.settle()
+	require.True(t, s.inspectorHidden, "its registers are all zero")
+	snap := ts.ctrl.Snapshot()
+	assert.Equal(t, panelConsole, s.stepPanel(snap, panelEditor, 1), "the closed inspector takes no focus")
+	assert.Equal(t, panelEditor, s.stepPanel(snap, panelConsole, -1))
+
+	startStoppedWithRichSnap(t, ts, debug.Snapshot{Line: 1, RIP: 0x401000})
+	ts.settle()
+	assert.False(t, s.inspectorHidden, "a session opens the inspector")
+	assert.Equal(t, panelRegisters, s.stepPanel(ts.ctrl.Snapshot(), panelEditor, 1))
+}
+
+func TestLessonStepOpensTheInspector(t *testing.T) {
+	ts := newTestShell(t, nil)
+	s := ts.shell
+	s.explorer.activeTab = explorerTabLearn
+	s.inspectorHidden = true
+	s.syncLearnLayout(app.StateSnapshot{Tutorial: &app.TutorialState{Active: &app.LessonView{FocusTarget: "editor"}}})
+	assert.True(t, s.inspectorHidden)
+	s.syncLearnLayout(app.StateSnapshot{Tutorial: &app.TutorialState{Active: &app.LessonView{FocusTarget: "registers"}}})
+	assert.False(t, s.inspectorHidden)
 }

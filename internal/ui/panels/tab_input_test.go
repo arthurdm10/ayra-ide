@@ -88,7 +88,7 @@ func (ts *testShell) gutterAt(line int, column gutter.GutterProvider, left ...gu
 	ed := ts.shell.editor
 	x := width(column)/2 - ed.GutterWidth()
 	for _, p := range left {
-		x += width(p)
+		x += width(p) + gtx.Dp(2)
 	}
 	start, _ := ed.ConvertPos(line-1, 0)
 	return image.Pt(x, ed.TextView().RuneCoords(start).Round().Y-3)

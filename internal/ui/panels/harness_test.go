@@ -75,6 +75,7 @@ func newTestShellWithThemes(t testing.TB, themesDir string, mutate func(*config.
 		[]toolchain.Backend{stubToolchainBackend{kind: toolchain.KindGAS}}, ts.dbg, func() { ts.redraws.Add(1) })
 	t.Cleanup(ts.ctrl.Close)
 	ts.shell = NewShell(ts.ctrl, uitheme.NewFontRegistry())
+	ts.shell.inspectorHidden = false // it starts closed, and most tests read it
 	t.Cleanup(ts.shell.Close)
 	ts.frame()
 	return ts

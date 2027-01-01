@@ -51,9 +51,12 @@ func (g *CoverageGutter) ID() string { return "asm-coverage" }
 // Priority places coverage ticks immediately next to the editor text (right of line numbers).
 func (g *CoverageGutter) Priority() int { return 150 }
 
-// Width reserves space for the ✓ coverage tick.
+// Width reserves space for the ✓ coverage tick once there is something to mark.
 func (g *CoverageGutter) Width(_ layout.Context, _ *text.Shaper, _ text.Parameters, _ int) unit.Dp {
-	return unit.Dp(12)
+	if len(g.lines) == 0 && len(g.tutorialLines) == 0 {
+		return 0
+	}
+	return unit.Dp(10)
 }
 
 // HandleClick returns false because coverage ticks are informational.

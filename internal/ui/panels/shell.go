@@ -59,8 +59,8 @@ type Shell struct {
 	rail            activityRail
 	sidebarHidden   bool
 	inspectorHidden bool
+	inspectorNeeded bool // the last frame had a session or binary to inspect
 	idleFlagsHint   bool // explain the flags while nothing runs
-	wasDebugging    bool // in the last frame
 	explorerFit     splitFit
 	editorFit       splitFit
 	debugSide       debugSidebar
@@ -410,7 +410,9 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 		cfgVersion: snap.ConfigVersion,
 		knownFonts: len(fonts.Families()),
 		explorer:   NewExplorerPanel(),
-		tabBar:     components.NewTabBar(),
+		// Without a session its registers are all zero.
+		inspectorHidden: true,
+		tabBar:          components.NewTabBar(),
 		verticalSplit: &components.SplitPane{
 			Axis:     layout.Vertical,
 			Ratio:    0.78,
@@ -1392,18 +1394,10 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 			}
 		})
 	case app.CmdFocusNextPanel:
-		next := cyclePanel(s.focusedPanel(gtx), 1)
-		if s.binaryContextActive(snap) && next == panelInspector {
-			next = cyclePanel(next, 1)
-		}
-		s.focusPanel(gtx, next)
+		s.focusPanel(gtx, s.stepPanel(snap, s.focusedPanel(gtx), 1))
 		return false
 	case app.CmdFocusPrevPanel:
-		prev := cyclePanel(s.focusedPanel(gtx), -1)
-		if s.binaryContextActive(snap) && prev == panelInspector {
-			prev = cyclePanel(prev, -1)
-		}
-		s.focusPanel(gtx, prev)
+		s.focusPanel(gtx, s.stepPanel(snap, s.focusedPanel(gtx), -1))
 		return false
 	case app.CmdFocusRegisters:
 		s.inspectorHidden = false
@@ -1935,12 +1929,12 @@ func (f *splitFit) fit(sp *components.SplitPane, ratio float32) {
 
 func (s *Shell) layoutWorkspace(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
 	s.syncLearnLayout(snap)
-	// Starting a session opens the inspector, which can be closed again during it.
-	debugging := snap.DebugState != app.DebugIdle
-	if debugging && !s.wasDebugging {
+	// The inspector opens when it gets something to show, and can be closed again.
+	needed := snap.DebugState != app.DebugIdle || s.binaryContextAvailable(snap)
+	if needed && !s.inspectorNeeded {
 		s.inspectorHidden = false
 	}
-	s.wasDebugging = debugging
+	s.inspectorNeeded = needed
 	right := func(gtx layout.Context) layout.Dimensions {
 		curSnap, _ := s.refreshState()
 		mainPane := func(gtx layout.Context) layout.Dimensions {

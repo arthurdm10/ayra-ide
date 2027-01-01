@@ -1,6 +1,7 @@
 package panels
 
 import (
+	"github.com/arthurdm10/ayra-ide/internal/app"
 	"image"
 	"math"
 
@@ -30,6 +31,29 @@ const (
 func cyclePanel(cur panelID, dir int) panelID {
 	n := int(panelCount)
 	return panelID(((int(cur)+dir)%n + n) % n)
+}
+
+// stepPanel returns the panel dir steps from cur, passing those not on screen.
+func (s *Shell) stepPanel(snap app.StateSnapshot, cur panelID, dir int) panelID {
+	for range panelCount {
+		cur = cyclePanel(cur, dir)
+		switch cur {
+		case panelExplorer:
+			if s.sidebarHidden {
+				continue
+			}
+		case panelRegisters:
+			if s.inspectorHidden {
+				continue
+			}
+		case panelInspector:
+			if s.inspectorHidden || s.binaryContextActive(snap) {
+				continue
+			}
+		}
+		break
+	}
+	return cur
 }
 
 // panelTag is a focus target for a panel region. It has a non-zero size so

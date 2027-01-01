@@ -127,8 +127,8 @@ func TestListingGutterLeavesAGap(t *testing.T) {
 				gtx := listingTestGtx(4000, scale)
 				params := text.Parameters{Font: font.Font{Typeface: "Go Mono"}, PxPerEm: fixed.I(gtx.Sp(unit.Sp(size))), MaxWidth: 10}
 				got := gtx.Dp(numbers.Width(gtx, shaper, params, lines))
-				// gvcode reserves at least the digits of 1000.
-				require.GreaterOrEqual(t, got, numberWidth(shaper, params, max(lines, 1000)), "line %d, scale %v size %v", lines, scale, size)
+				// gvcode reserves at least the digits of 100.
+				require.GreaterOrEqual(t, got, numberWidth(shaper, params, max(lines, 100)), "line %d, scale %v size %v", lines, scale, size)
 				// A text area of no width must not cut the bytes to "…".
 				digit := shapedWidth(shaper, params, "0")
 				width := gtx.Dp(g.Width(gtx, shaper, params, lines))

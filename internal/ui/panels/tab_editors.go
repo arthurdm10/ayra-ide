@@ -47,7 +47,7 @@ func (s *Shell) newTabEditor() tabEditor {
 		gvcode.WithGutter(s.covGutter),
 		gvcode.WithGutter(s.lstGutter),
 		gvcode.WithGutter(s.folds.gutter),
-		gvcode.WithGutterGap(unit.Dp(8)),
+		gvcode.WithGutterGap(unit.Dp(6)),
 		gvcode.WithOccurrenceHighlights(false), // markOccurrences outlines them
 	)
 	s.bindPaste(ed)

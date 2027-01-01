@@ -6,12 +6,14 @@ import (
 
 	"github.com/arthurdm10/ayra-ide/internal/app"
 	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/lang"
 	uitheme "github.com/arthurdm10/ayra-ide/internal/ui/theme"
 
 	"gioui.org/font"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
+	"gioui.org/op/paint"
 	"gioui.org/text"
 	"gioui.org/unit"
 	"gioui.org/widget/material"
@@ -26,6 +28,9 @@ type inlayGeom struct {
 	minRoom int                 // an inlay needs at least this much width left of its anchor
 	size    image.Point         // visible editor size; everything outside is clipped
 	taken   func(line1 int) int // width something else takes after the line; may be nil
+	// over moves an inlay with too little room at x onto the line's comment. It
+	// may be nil, and reports whether it did.
+	over func(para gutter.Paragraph, text string, x int) (int, bool)
 }
 
 // inlayPlacement is one history inlay's top-left position.
@@ -33,6 +38,7 @@ type inlayPlacement struct {
 	line1 int
 	pos   image.Point
 	text  string
+	over  bool // it covers the comment of its line
 }
 
 // placeInlays decides where each visible line's end-of-line inlay is drawn.
@@ -62,10 +68,14 @@ func placeInlays(paras []gutter.Paragraph, runeAt func(off int) (rune, bool), in
 			x += g.taken(line1)
 		}
 		y := para.StartY - g.minY - para.Ascent.Ceil()
+		over := false
+		if g.over != nil {
+			x, over = g.over(para, text, x)
+		}
 		if g.size.X-x < g.minRoom || y < -para.Ascent.Ceil() || y > g.size.Y {
 			continue
 		}
-		out = append(out, inlayPlacement{line1: line1, pos: image.Pt(x, y), text: text})
+		out = append(out, inlayPlacement{line1: line1, pos: image.Pt(x, y), text: text, over: over})
 	}
 	return out
 }
@@ -77,6 +87,48 @@ func inlayLabel(th *uitheme.ResolvedTheme, entries string) material.LabelStyle {
 	l.MaxLines = 1
 	l.WrapPolicy = text.WrapWords
 	return l
+}
+
+// inlayWidth returns the width of text as an inlay.
+func (s *Shell) inlayWidth(gtx layout.Context, text string) int {
+	gtx = gtx.Disabled()
+	gtx.Constraints = layout.Constraints{Max: image.Pt(1<<20, 1<<20)}
+	defer op.Record(gtx.Ops).Stop()
+	return inlayLabel(s.th, text).Layout(gtx).Size.X
+}
+
+// firstEntry returns the arrow and first entry of an inlay's text.
+func firstEntry(text string) string {
+	arrow, rest, _ := strings.Cut(text, " ")
+	entry, more, _ := strings.Cut(rest, " ")
+	if more == "" {
+		return text
+	}
+	return text[:len(arrow)+1+len(entry)] + "…"
+}
+
+// overComment returns where the inlay of the current line goes when it does not
+// fit after the line at x: at the right edge, over the end of the line's comment.
+// The code stays uncovered.
+func (s *Shell) overComment(gtx layout.Context, para gutter.Paragraph, text string, x, right int) (int, bool) {
+	w := s.inlayWidth(gtx, text)
+	if x+w <= right {
+		return x, false
+	}
+	tv := s.editor.TextView()
+	var line strings.Builder
+	for i := range para.Runes {
+		r, err := tv.ReadRuneAt(para.RuneOff + i)
+		if err != nil {
+			break
+		}
+		line.WriteRune(r)
+		if (r == '#' || r == ';' || r == '/' || r == '*') && lang.InComment(line.String(), string(s.syntaxAsm)) {
+			start := s.editor.GutterWidth() + int(tv.RuneCoords(para.RuneOff+i).X)
+			return max(start, right-w), true
+		}
+	}
+	return x, false
 }
 
 // paintHistoryInlays draws end-of-line register/flag delta annotations over
@@ -103,6 +155,12 @@ func (s *Shell) paintHistoryInlays(gtx layout.Context, snap app.StateSnapshot, e
 			minRoom: gtx.Dp(unit.Dp(24)),
 			size:    editorSize,
 			taken:   s.foldLabelWidth,
+			over: func(para gutter.Paragraph, text string, x int) (int, bool) {
+				if para.Index+1 != snap.ActiveLine {
+					return x, false
+				}
+				return s.overComment(gtx, para, text, x, editorSize.X-gtx.Dp(unit.Dp(4)))
+			},
 		})
 	if len(places) == 0 {
 		return
@@ -117,10 +175,20 @@ func (s *Shell) paintHistoryInlays(gtx layout.Context, snap app.StateSnapshot, e
 		}
 		lblGtx := gtx
 		lblGtx.Constraints = layout.Constraints{Max: image.Pt(editorSize.X-pl.pos.X-gtx.Dp(unit.Dp(4)), editorSize.Y-max(0, pl.pos.Y))}
+		if s.inlayWidth(gtx, firstEntry(pl.text)) > lblGtx.Constraints.Max.X {
+			continue // it would be an arrow without a value
+		}
 		l := inlayLabel(s.th, pl.text)
 		l.Color = col
+		m := op.Record(gtx.Ops)
+		dims := l.Layout(lblGtx)
+		label := m.Stop()
 		stack := op.Offset(pl.pos).Push(gtx.Ops)
-		l.Layout(lblGtx)
+		if pl.over {
+			pad := gtx.Dp(unit.Dp(4))
+			paint.FillShape(gtx.Ops, p.PanelBg, clip.UniformRRect(image.Rect(-pad, 0, dims.Size.X+pad, dims.Size.Y), pad).Op(gtx.Ops))
+		}
+		label.Add(gtx.Ops)
 		stack.Pop()
 	}
 }

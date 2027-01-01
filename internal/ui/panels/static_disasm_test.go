@@ -44,6 +44,7 @@ func newStaticTestShell(t *testing.T, cfg config.Config) (*app.Controller, *Shel
 	ctrl := app.NewController(cfg, "", "", []toolchain.Backend{stubToolchainBackend{kind: toolchain.KindGAS}}, newStubDebugEngine(), nil)
 	t.Cleanup(ctrl.Close)
 	shell := NewShell(ctrl, uitheme.NewFontRegistry())
+	shell.inspectorHidden = false // it starts closed
 	t.Cleanup(shell.Close)
 	return ctrl, shell
 }

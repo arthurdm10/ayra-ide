@@ -121,3 +121,33 @@ func TestInlayIsNotCutInsideAValue(t *testing.T) {
 	}
 	assert.Len(t, widths, 3, "it can end after the arrow, after RAX and after ZF")
 }
+
+// Without room after the line, the current line's inlay covers its comment but
+// never its code.
+func TestInlayCoversTheComment(t *testing.T) {
+	ts := newTestShell(t, nil)
+	s := ts.shell
+	s.editor.SetText("    addq %rcx, %rax    # a comment that is long\n")
+	ts.frame()
+	require.NotEmpty(t, s.covGutter.visible)
+	para, tv := s.covGutter.visible[0], s.editor.TextView()
+	comment := s.editor.GutterWidth() + int(tv.RuneCoords(23).X)
+	end := s.editor.GutterWidth() + int(tv.RuneCoords(para.Runes-1).X)
+	gtx := newTestLayoutContext(&ts.ops, &ts.router, ts.w, ts.h)
+	const text = "← RBX=0x6"
+
+	x, over := s.overComment(gtx, para, text, end, 4000)
+	assert.False(t, over, "it fits after the line")
+	assert.Equal(t, end, x)
+	x, over = s.overComment(gtx, para, text, end, end)
+	assert.True(t, over)
+	assert.Greater(t, x, comment)
+	assert.Less(t, x, end)
+	x, _ = s.overComment(gtx, para, text, end, comment+10)
+	assert.Equal(t, comment, x, "the code stays uncovered")
+}
+
+func TestFirstEntry(t *testing.T) {
+	assert.Equal(t, "← RAX=0x1", firstEntry("← RAX=0x1"))
+	assert.Equal(t, "← RAX=0x1…", firstEntry("← RAX=0x1 ZF=1"))
+}
