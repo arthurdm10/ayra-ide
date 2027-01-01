@@ -83,6 +83,17 @@ func TestConsoleDebugFilterKeepsSyscallsAndRecording(t *testing.T) {
 	}
 }
 
+func TestConsoleInputButtonHidesTheRowOfGDBMode(t *testing.T) {
+	ts := newTestShell(t, nil)
+	s := ts.shell
+	s.gdbConsoleMode = true // left on by a session that has ended
+	ts.settle()
+	require.Contains(t, labels(&ts.router), "(gdb)")
+	s.btnConsoleInputToggle.Click()
+	ts.settle()
+	assert.NotContains(t, labels(&ts.router), "(gdb)")
+}
+
 func TestAddWatchpointShowsItsForm(t *testing.T) {
 	ts := newTestShell(t, nil)
 	s := ts.shell

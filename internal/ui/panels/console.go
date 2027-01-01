@@ -226,7 +226,7 @@ func (s *Shell) layoutConsole(gtx layout.Context, snap app.StateSnapshot) layout
 		if consoleInputEnabled(snap) {
 			gtx.Execute(key.FocusCmd{Tag: &s.consoleInput})
 		} else {
-			s.consoleInputPinned = !s.consoleInputPinned
+			s.consoleInputPinned = !s.consoleInputShown(gtx, snap)
 			if !s.consoleInputPinned {
 				s.gdbConsoleMode = false
 			}
