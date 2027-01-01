@@ -53,6 +53,7 @@ type debugSidebar struct {
 	bpText  string // what bpItems show the lines of
 	bpAsm   toolchain.Kind
 	bpItems []debugBPRow
+	cards   []layout.FlexChild // of the section being drawn, kept between frames
 
 	wpUsed  int
 	wpLimit int
@@ -230,14 +231,14 @@ func (s *Shell) layoutDebugSidebar(gtx layout.Context, snap app.StateSnapshot) l
 									return l.Layout(gtx)
 								})
 							}
-							children := make([]layout.FlexChild, len(ds.bpItems))
+							ds.cards = ds.cards[:0]
 							for i := range ds.bpItems {
-								children[i] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								ds.cards = append(ds.cards, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									return s.layoutBreakpointCard(gtx, i, &ds.bpItems[i])
-								})
+								}))
 							}
 							return layout.Inset{Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+								return layout.Flex{Axis: layout.Vertical}.Layout(gtx, ds.cards...)
 							})
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -271,7 +272,7 @@ func (s *Shell) layoutDebugSidebar(gtx layout.Context, snap app.StateSnapshot) l
 									return l.Layout(gtx)
 								})
 							}
-							children := make([]layout.FlexChild, len(snap.Watchpoints))
+							ds.cards = ds.cards[:0]
 							for i, wp := range snap.Watchpoints {
 								kindLabel := "W"
 								switch wp.Spec.Kind {
@@ -280,7 +281,7 @@ func (s *Shell) layoutDebugSidebar(gtx layout.Context, snap app.StateSnapshot) l
 								case debug.WatchAccess:
 									kindLabel = "RW"
 								}
-								children[i] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								ds.cards = append(ds.cards, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									return layout.Inset{Bottom: unit.Dp(3), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 										return components.Card(gtx, s.th, p.Bg, p.Border, func(gtx layout.Context) layout.Dimensions {
 											return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(6), Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -302,10 +303,10 @@ func (s *Shell) layoutDebugSidebar(gtx layout.Context, snap app.StateSnapshot) l
 											})
 										})
 									})
-								})
+								}))
 							}
 							return layout.Inset{Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+								return layout.Flex{Axis: layout.Vertical}.Layout(gtx, ds.cards...)
 							})
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
