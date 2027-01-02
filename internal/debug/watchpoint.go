@@ -85,7 +85,19 @@ func watchpointLimitError(used int) error {
 // AddWatchpoint wraps spec.Expr in a typed width cast and inserts a hardware
 // watchpoint on the active session. Refuses a 5th watchpoint proactively with
 // ErrWatchpointLimit.
-func (e *GDBEngine) AddWatchpoint(spec WatchpointSpec) (Watchpoint, error) {
+func (e *GDBEngine) AddWatchpoint(spec WatchpointSpec) (wp Watchpoint, err error) {
+	s := e.currentSession()
+	if s == nil {
+		return Watchpoint{}, ErrNotActive
+	}
+	err = s.changeStops(func() (err error) {
+		wp, err = s.addWatchpoint(spec)
+		return err
+	})
+	return wp, err
+}
+
+func (s *gdbSession) addWatchpoint(spec WatchpointSpec) (Watchpoint, error) {
 	guard := spec.Guard != StackGuard{}
 	if guard {
 		spec.Expr, spec.Width, spec.Kind = fmt.Sprintf("0x%x", spec.Guard.Slot), 8, WatchWrite
@@ -94,8 +106,7 @@ func (e *GDBEngine) AddWatchpoint(spec WatchpointSpec) (Watchpoint, error) {
 	if err != nil {
 		return Watchpoint{}, err
 	}
-	s := e.currentSession()
-	if s == nil || s.ended.Load() {
+	if s.ended.Load() {
 		return Watchpoint{}, ErrNotActive
 	}
 	s.lockBPs()
@@ -149,6 +160,10 @@ func (e *GDBEngine) RemoveWatchpoint(id int) error {
 	if s == nil || s.ended.Load() {
 		return ErrNotActive
 	}
+	return s.changeStops(func() error { return s.removeWatchpoint(id) })
+}
+
+func (s *gdbSession) removeWatchpoint(id int) error {
 	s.lockBPs()
 	defer s.bpMu.Unlock()
 	idx := slices.IndexFunc(s.watchpoints, func(w Watchpoint) bool { return w.ID == id })

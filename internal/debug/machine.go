@@ -324,6 +324,22 @@ func (s *gdbSession) machineShutdown(line string) (ended bool) {
 	return true
 }
 
+// quitServer ends QEMU, by force if it does not obey; watchServer sees it go.
+func (s *gdbSession) quitServer() {
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	_, _ = s.conn.command(ctx, `-interpreter-exec console "monitor quit"`) // can fail because QEMU obeys
+	select {
+	case <-s.serverGone:
+	case <-time.After(serverExitWait):
+		s.killMu.Lock()
+		defer s.killMu.Unlock()
+		if !s.serverReaped {
+			killProcessGroup(s.server)
+		}
+	}
+}
+
 // reapServer waits, bounded, for the server to end and returns its exit status.
 // Until it has ended, kill can still reach it. Only runEvents calls it.
 func (s *gdbSession) reapServer() int {
@@ -367,9 +383,13 @@ func (s *gdbSession) startServer(cmd *exec.Cmd, forward bool, readLog func(io.Re
 	// stops us from starting it.
 	s.killMu.Lock()
 	defer s.killMu.Unlock()
-	if s.isDead() {
+	gone := make(chan struct{})
+	switch {
+	case s.isDead():
 		err = ErrNotActive
-	} else {
+	case s.machineDir != "":
+		err = startWithParent(cmd, gone)
+	default:
 		err = cmd.Start()
 	}
 	// The server holds its own copies; ours would keep the pipes from reaching
@@ -384,14 +404,14 @@ func (s *gdbSession) startServer(cmd *exec.Cmd, forward bool, readLog func(io.Re
 		}
 		return err
 	}
-	s.server, s.serverPipes, s.serverGone = cmd, pipes, make(chan struct{})
+	s.server, s.serverPipes, s.serverGone = cmd, pipes, gone
 	s.serverIO.Go(func() { readLog(errR) })
 	if outR != nil {
 		s.serverIO.Go(func() { _, _ = io.Copy(outputWriter{s}, outR) })
 	}
 	go func() {
 		s.serverIO.Wait()
-		close(s.serverGone)
+		close(gone)
 	}()
 	return nil
 }

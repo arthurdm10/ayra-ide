@@ -575,6 +575,9 @@ func (e *GDBEngine) runEvents(s *gdbSession) {
 			if rec.Kind == '&' {
 				trace.drop() // the error that cut a row short, if there was one
 			}
+			if c := s.counted.Load(); rec.Kind == '~' && c != nil && c.editors.Load() > 0 && !c.cancelled.Load() {
+				continue // about the interrupt of changeStops
+			}
 			s.emit(Event{Kind: EventOutput, Text: s.hideStartGuard(rec.Text)})
 			if rec.Kind == '&' && !s.recoverSilentRefusal() {
 				s.recoverFailedLogpoint(rec.Text)
@@ -1358,7 +1361,8 @@ func (e *GDBEngine) runExec(backward bool, prep func(s *gdbSession) (mi, tempBPN
 			return nil
 		}
 		if s.machineDir != "" {
-			c := &countedStep{done: make(chan struct{})}
+			c := &countedStep{done: make(chan struct{}), edits: make(chan liveEdit)}
+			c.live.Store(mi == "-exec-continue")
 			s.counted.Store(c)
 			go s.driveMachine(c, mi)
 			return nil
@@ -1616,7 +1620,7 @@ func (e *GDBEngine) SetBreakpoints(bps []Breakpoint) error {
 	if s == nil || s.ended.Load() {
 		return ErrNotActive
 	}
-	return s.setBreakpoints(context.Background(), bps)
+	return s.changeStops(func() error { return s.setBreakpoints(context.Background(), bps) })
 }
 
 // BreakpointsAt implements Engine.
@@ -1884,7 +1888,7 @@ func (e *GDBEngine) SetAddressBreakpoints(addrs []uint64) error {
 	if s == nil || s.ended.Load() {
 		return ErrNotActive
 	}
-	return s.setAddressBreakpoints(context.Background(), addrs)
+	return s.changeStops(func() error { return s.setAddressBreakpoints(context.Background(), addrs) })
 }
 
 func (s *gdbSession) setAddressBreakpoints(ctx context.Context, addrs []uint64) error {

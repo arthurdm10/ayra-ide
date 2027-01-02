@@ -189,6 +189,9 @@ func (s *gdbSession) runMachine(c *countedStep, mi string, at machinePos, insn D
 		defer func() { _, _ = run("-break-delete " + past.num) }()
 		mi = "-exec-continue"
 	}
+	if mi == "-exec-continue" && c.edits != nil {
+		c.live.Store(true) // for Next, which has been a step until here
+	}
 	for {
 		stop, err := s.resumeMachine(mi, at)
 		if err != nil {
@@ -196,6 +199,19 @@ func (s *gdbSession) runMachine(c *countedStep, mi string, at machinePos, insn D
 		}
 		if stop == "" {
 			return last, !s.ended.Load() && !s.isDead() && s.counted.Load() == c
+		}
+		// Only Pause is the user's. Others are of changeStops, maybe late ones.
+		interrupted := extractField(stop, "signal-name") == "SIGINT" && !c.cancelled.Load()
+		if interrupted {
+			c.makeEdits(true)
+			from := at.pc
+			if at, err = s.machinePos(); err != nil {
+				return s.resumeFailed(err, stop)
+			}
+			if mi != "-exec-continue" && at.pc != from {
+				return asStop(stop, `reason="end-stepping-range"`), true
+			}
+			continue
 		}
 		if mi != "-exec-continue" {
 			return stop, true
@@ -210,6 +226,7 @@ func (s *gdbSession) runMachine(c *countedStep, mi string, at machinePos, insn D
 		if c.cancelled.Load() {
 			return asStop(stop, `reason="signal-received",signal-name="SIGINT"`), true
 		}
+		c.makeEdits(false) // after the breakpoint that it may delete was judged
 		at = pos
 	}
 }

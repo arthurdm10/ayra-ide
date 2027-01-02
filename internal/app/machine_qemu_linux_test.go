@@ -3,6 +3,7 @@
 package app
 
 import (
+	"fmt"
 	"os"
 	"regexp"
 	"strings"
@@ -66,7 +67,23 @@ func TestQEMUProject(t *testing.T) {
 	assert.Equal(t, "Paused @ line 3 (RIP 0x7c00)", c.Snapshot().StatusText, logs())
 	assert.NotContains(t, logs(), "deprecated", "QEMU warns about an option")
 	c.StepDebug("continue")
-	answer()
+	waitUntil(t, 15*time.Second, "the text", func() bool { return strings.Contains(logs(), "Hello from") })
+	before, _, _ := strings.Cut(echoSector, "cmp $13")
+	line0 := strings.Count(before, "\n")
+	c.ToggleBreakpoint("boot.s", line0) // while it waits for a key
+	waitUntil(t, 5*time.Second, "the breakpoint", func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.bpSent == c.bpWant
+	})
+	assert.Equal(t, DebugRunning, c.Snapshot().DebugState)
+	time.Sleep(200 * time.Millisecond) // as in answer
+	require.NoError(t, c.SendConsoleInput(""))
+	waitUntil(t, 15*time.Second, "the stop", func() bool { return c.Snapshot().DebugState == DebugStopped })
+	assert.Contains(t, c.Snapshot().StatusText, fmt.Sprintf("line %d ", line0+1))
+	assert.NotContains(t, logs(), "SIGINT")
+	c.StepDebug("continue")
+	waitUntil(t, 15*time.Second, "the end", func() bool { return strings.HasPrefix(c.Snapshot().StatusText, "Machine stopped") })
 
 	c.ClearLogs()
 	c.RunBuildAndExec("", "boot.s")

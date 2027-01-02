@@ -47,6 +47,11 @@ type countedStep struct {
 	cancelled atomic.Bool   // Interrupt was called
 	resumed   atomic.Bool   // EventRunning has been sent
 	done      chan struct{} // closed once nothing more is stepped
+
+	// A machine session also uses these, see changeStops.
+	live    atomic.Bool   // the machine runs freely, and edits are taken
+	editors atomic.Int32  // changeStops calls in progress
+	edits   chan liveEdit // unbuffered: one is taken only while its sender waits
 }
 
 var reCount = regexp.MustCompile(`^-?(\d+|0x[0-9a-f]+)$`)
@@ -244,9 +249,7 @@ func (s *gdbSession) stepBatch(mi string) (string, error) {
 	select { // no timeout: a nexti can cross a call that waits for input
 	case stop := <-stopped:
 		if stop != "" && s.machineOff() {
-			quitCtx, cancelQuit := context.WithTimeout(context.Background(), commandTimeout) // the wait can have outlived ctx
-			defer cancelQuit()
-			_, _ = s.conn.command(quitCtx, `-interpreter-exec console "monitor quit"`) // watchServer sees it go
+			s.quitServer()
 			return "", ErrNotActive
 		}
 		return stop, nil
