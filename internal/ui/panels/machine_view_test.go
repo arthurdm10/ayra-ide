@@ -11,6 +11,7 @@ import (
 	"github.com/arthurdm10/ayra-ide/internal/app"
 	"github.com/arthurdm10/ayra-ide/internal/config"
 	"github.com/arthurdm10/ayra-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/workspace"
 )
 
 // machineSnap is a stop in 16-bit code with text on the screen.
@@ -70,6 +71,22 @@ func TestMachineView(t *testing.T) {
 		ts.ctrl.UpdateConfig(func(c *config.Config) { c.Theme = id })
 		ts.frame()
 	}
+}
+
+// The tab is there for a machine project and for a machine only.
+func TestScreenTabWithoutAMachine(t *testing.T) {
+	ts := newTestShell(t, nil)
+	ts.command(app.CmdFocusScreen)
+	ts.settle()
+	assert.Equal(t, inspectorTabStack, ts.shell.activeInspectorTab)
+
+	dir := t.TempDir()
+	require.NoError(t, workspace.SaveProjectConfig(dir, workspace.ProjectConfig{Machine: workspace.MachineKernel}))
+	ts.ctrl.OpenFolder(dir)
+	waitUntilTrue(t, "the folder", func() bool { return ts.ctrl.Snapshot().Project.Machine != "" })
+	ts.command(app.CmdFocusScreen)
+	ts.settle()
+	assert.Equal(t, inspectorTabScreen, ts.shell.activeInspectorTab, "a restart must not lose the tab")
 }
 
 func TestStackRowsByWordSize(t *testing.T) {

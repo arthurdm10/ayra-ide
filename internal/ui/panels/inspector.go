@@ -125,6 +125,9 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 	p := s.th.Palette
 	dbg := snap.Debug
 	s.regSplit.values.update(&dbg)
+	if s.activeInspectorTab == inspectorTabScreen && !hasScreen(&snap) {
+		s.activeInspectorTab = inspectorTabStack
+	}
 	// The hint is for a tall column only: it must not cost registers.
 	s.idleFlagsHint = snap.DebugState == app.DebugIdle && gtx.Constraints.Max.Y >= gtx.Dp(700)
 
@@ -1397,7 +1400,7 @@ func (s *Shell) layoutInspectorTabBar(gtx layout.Context, snap app.StateSnapshot
 				{ID: "history", Label: itemLabel(inspectorTabHistory, lbls.historyLabel)},
 				{ID: "vmmap", Label: itemLabel(inspectorTabVMMap, lbls.vmmapLabel)},
 			}
-			if snap.Debug.Machine != nil {
+			if hasScreen(&snap) {
 				items = append(items, components.MenuItem{ID: "screen", Label: itemLabel(inspectorTabScreen, "Screen")})
 			}
 			s.inspectorMoreMenu.Show(image.Point{}, items)

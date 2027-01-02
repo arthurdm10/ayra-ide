@@ -39,6 +39,12 @@ func (v *machineView) update(m *debug.MachineState) {
 	v.screen = app.ScreenLines(m.Screen)
 }
 
+// hasScreen reports whether there is a machine to show the screen of, or the
+// project can start one.
+func hasScreen(snap *app.StateSnapshot) bool {
+	return snap.Debug.Machine != nil || snap.Project.Machine != ""
+}
+
 // layoutCPU draws the mode, the code and stack segments and the control
 // registers of a machine.
 func (s *Shell) layoutCPU(gtx layout.Context, m *debug.MachineState) layout.Dimensions {
@@ -71,7 +77,7 @@ func (s *Shell) layoutScreen(gtx layout.Context, m *debug.MachineState) layout.D
 	s.machine.update(m)
 	if len(s.machine.screen) == 0 {
 		return layout.UniformInset(unit.Dp(10)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			text := "No machine is being debugged. Set \"machine\" in .ayra.json to boot your program."
+			text := "No machine is being debugged."
 			if m != nil {
 				text = "The text screen could not be read."
 			}
