@@ -65,8 +65,11 @@ func TestMachineView(t *testing.T) {
 	assert.True(t, has("Hello"))
 
 	ts.shell.activeInspectorTab = inspectorTabStack
+	ts.focus(ts.shell.editor)
 	ts.command(app.CmdFocusScreen)
+	ts.settle()
 	assert.Equal(t, inspectorTabScreen, ts.shell.activeInspectorTab)
+	assert.True(t, ts.router.Source().Focused(ts.shell.panelTag(panelInspector)))
 	for _, id := range config.ListThemes("") {
 		ts.ctrl.UpdateConfig(func(c *config.Config) { c.Theme = id })
 		ts.frame()

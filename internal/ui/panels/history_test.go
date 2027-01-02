@@ -75,7 +75,7 @@ func TestHistoryCommandsAndButtonsDriveController(t *testing.T) {
 
 	for cmd, tab := range map[app.CommandID]inspectorTab{
 		app.CmdFocusHistory: inspectorTabHistory, app.CmdFocusTrace: inspectorTabTrace,
-		app.CmdFocusVMMap: inspectorTabVMMap, app.CmdFocusScreen: inspectorTabScreen,
+		app.CmdFocusVMMap: inspectorTabVMMap,
 	} {
 		ts.focus(s.editor)
 		run(cmd)
