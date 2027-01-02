@@ -1,0 +1,70 @@
+# Runs `make qemu-test` (programs on an emulated machine, on QEMU 6.2 to 11.1) when the
+# debugger or the code that builds such programs changes. It also runs weekly, because the container images move on.
+name: QEMU matrix
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - internal/debug/**
+      - internal/app/**
+      - internal/toolchain/**
+      - docs/bare-metal.md # its programs are booted
+      - scripts/qemu-test.sh
+      - Makefile
+      - .github/workflows/qemu-test.yml
+  pull_request:
+    paths:
+      - internal/debug/**
+      - internal/app/**
+      - internal/toolchain/**
+      - docs/bare-metal.md # its programs are booted
+      - scripts/qemu-test.sh
+      - Makefile
+      - .github/workflows/qemu-test.yml
+  schedule:
+    - cron: "11 7 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: qemu-test-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  qemu-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          # Its cache is the one the Security workflow's jobs share, and the first job to
+          # finish writes it: this one's test binary would leave them little.
+          cache: false
+      - run: make qemu-test CONTAINER=docker
+      - name: Show the log of each QEMU, without the tests that passed
+        if: failure()
+        run: tail -n +1 build/qemu-test/*.log | grep -vE '^\s*(=== |--- PASS)'
+  # The containers run binaries without the race detector, which needs cgo.
+  qemu-race:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends gdb nasm clang qemu-system-x86
+      - run: make qemu-race

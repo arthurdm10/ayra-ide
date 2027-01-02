@@ -56,7 +56,7 @@ make build          # go build -tags novulkan -o ayra-ide ./cmd/ayra-ide
 make test           # go test -tags novulkan -v ./...
 make test-fast      # every test once in random order, slow packages in parallel shards; RACE=1 adds -race, NO_SKIP=1 fails on a skipped test, PART=k/n runs the k-th of n parts
 make test-race      # go test -race -tags novulkan ./... (verify zero data races)
-make vet            # go vet -tags "novulkan windowbench" ./...
+make vet            # go vet -tags "novulkan windowbench qemu" ./...
 make lint           # golangci-lint run (configured in .golangci.yml)
 make perf           # allocation tests without -race; fails if TestShellFrameAllocs did not run (part of make ci)
 make bench          # frame timings per scenario into build/bench/<commit>.txt; BENCH_COUNT=10
@@ -65,9 +65,11 @@ make bench-window   # drawing time per scenario in a real window (needs a deskto
 make ci             # ci-static (go.mod check, build, vet, lint, perf, doctor, display-less --grade smoke check), then ci-test (test-fast with -race; skips fail, so it needs clang and 32-bit gcc libraries)
 make gdb-matrix     # GDB 12–18 container suite via scripts/gdb-matrix.sh
 make rr-test        # rr replay suite in containers for four rr and GDB pairs via scripts/rr-test.sh
+make qemu-test      # machine debugging suite in containers for four QEMU and GDB pairs via scripts/qemu-test.sh
+make qemu-race      # the same tests here, with the local QEMU and the race detector
 make check-links    # fetches every lesson source and archive URL (needs network; not part of make ci)
 make vuln           # govulncheck: known vulnerabilities in code we call (needs network; not part of make ci, the Security workflow runs it)
-./ayra-ide --doctor  # verify as, ld, objdump, gcc, gdb, nasm (and optional clang and rr) availability and versions
+./ayra-ide --doctor  # verify as, ld, objdump, gcc, gdb, nasm (and optional clang, rr and qemu-system-x86_64) availability and versions
 ```
 
 - **All tests must use `github.com/stretchr/testify`:** `require` where the test cannot continue (setup, errors, nil and length guards), `assert` for other checks. Do not call `t.Error*`, `t.Fatal*` or `t.Fail*` (`make lint` rejects them); use `require.FailNow` or `assert.Fail` for unconditional failures.
@@ -93,6 +95,7 @@ Follow the `golang-documentation` skill (concision, intent over paraphrase, sing
   - `docs/shortcuts.md` — keyboard shortcuts and navigation
   - `docs/binary-analysis.md` — static disassembly, navigation, cross-references, search, control-flow graph and Debug Binary
   - `docs/debugging.md` — program arguments and input, the GDB console, live disassembly, trace table, recording with Rec, Record and Replay (rr), FP control decoders, and source annotations
+  - `docs/bare-metal.md` — boot sectors and kernels in QEMU: the `machine` setting, example programs (built and booted by tests), the Screen tab and limits
   - `docs/headless.md` — `--headless`, `--grade`, `--size`, `--disasm`, `--doctor`, JSON schemas, and limits
   - `docs/tutorials.md` — Learn tab, interactive lessons, predictions, Run Through This Line, and scratchpad
   - `docs/ai-explain.md` — Explain with AI: providers, what is sent, the preview, the mnemonic check, and the locks

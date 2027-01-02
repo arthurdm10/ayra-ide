@@ -67,8 +67,12 @@ func RunSnapshot(ctx context.Context, opts SnapshotOptions, deps Deps, stdout, s
 	if err != nil {
 		return usage(stderr, "%v", err)
 	}
+	project := projectOf(path)
+	if project.Machine != "" {
+		return usage(stderr, "%s", app.MachineRefusal("--headless", project.Machine))
+	}
 	if opts.Assembler == "" {
-		opts.Assembler = projectAssembler(path)
+		opts.Assembler = project.Assembler
 	}
 	if err := opts.check(deps); err != nil {
 		return usage(stderr, "%v", err)
@@ -96,15 +100,14 @@ func RunSnapshot(ctx context.Context, opts SnapshotOptions, deps Deps, stdout, s
 	return exitOK
 }
 
-// projectAssembler returns the assembler that the .ayra.json beside path
-// selects, or "". A file that cannot be read selects none; opening the folder
-// logs why.
-func projectAssembler(path string) string {
+// projectOf returns the settings in the .ayra.json beside path. A file that
+// cannot be read has none; opening the folder logs why.
+func projectOf(path string) workspace.ProjectConfig {
 	if resolved, err := filepath.EvalSymlinks(path); err == nil {
 		path = resolved
 	}
 	project, _, _ := workspace.LoadProjectConfig(filepath.Dir(path))
-	return project.Assembler
+	return project
 }
 
 // capture is RunSnapshot without the printing, for the grader. On error the

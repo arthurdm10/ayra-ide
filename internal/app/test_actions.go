@@ -38,6 +38,11 @@ func (c *Controller) RunTestcases(src, tabID string) {
 		c.AppendLog("[test] open a folder to run testcases (expects a tests/ directory)")
 		return
 	}
+	if c.refuseMachineLocked("[test] testcases") {
+		c.mu.Unlock()
+		c.notify()
+		return
+	}
 	lesson := c.activeVariant != nil
 	if lesson {
 		src, tabID = "", c.activeVariant.EntryFile

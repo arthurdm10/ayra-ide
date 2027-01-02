@@ -233,7 +233,7 @@ func (c *Controller) launchBinaryLocked(t binaryTarget, args []string) {
 	}
 	wasDebugging, dbg, prevBuild := c.stopDebugLocked()
 	gen := c.debugGen
-	c.debugReplay = false
+	c.debugReplay, c.debugMachine = false, false
 	c.debugState = DebugStarting
 	c.statusKind, c.statusText = statusWarn, "Starting debugger..."
 	c.resumeErr = ""

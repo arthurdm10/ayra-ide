@@ -1,13 +1,16 @@
 package debug
 
 import (
+	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,7 +27,6 @@ import (
 const (
 	minReadMemoryLen = 1
 	maxReadMemoryLen = 4096
-	stackPreviewSize = StackPreviewSlots * 8
 
 	eventBuffer    = 64
 	commandTimeout = 5 * time.Second // every MI command issued after startup
@@ -197,9 +199,29 @@ type gdbSession struct {
 	endPos       replayPos         // of the end, once a stop has asked for it; guarded by gatherMu
 	startGuard   string            // GDB number of guardStart's breakpoint, "" if unset; guarded by bpMu
 	atHistoryEnd bool
-	rr           *exec.Cmd  // the `rr replay` server; guarded by killMu until reaping
-	rrPipes      []*os.File // read ends of rr's output, drained by rrIO
-	rrIO         sync.WaitGroup
+
+	// The process that serves the target, `rr replay` or QEMU; nil for a program
+	// that GDB runs itself. startServer sets the first four.
+	server       *exec.Cmd  // guarded by killMu until reaping
+	serverPipes  []*os.File // read ends of its output, drained by serverIO
+	serverIO     sync.WaitGroup
+	serverGone   chan struct{}          // closed once it has closed its output
+	serverReaped bool                   // guarded by killMu
+	serverQuit   atomic.Bool            // it ended by itself, and runEvents has to say so
+	serverLine   atomic.Pointer[string] // the last line QEMU wrote to stderr
+
+	// Machine sessions (LaunchSpec.Machine). machineDir never changes.
+	// machineStart is where the machine starts the program, and 0 once it has;
+	// only runEvents uses it.
+	machineDir   string // the build folder; "" for every other session
+	machineStart uint64
+	lines        lineTable   // of the binary, read at the start
+	shutDown     atomic.Bool // the machine has reset or powered off
+	saidLogpoint atomic.Bool // basedLogpointNote has been printed
+	qmp          net.Conn    // QEMU's control protocol, set before server
+	qmpReader    *bufio.Reader
+	qmpLine      string // the part read of a line that was late
+	qmpID        int    // of the last question
 }
 
 func (s *gdbSession) isDead() bool {
@@ -218,7 +240,9 @@ func (s *gdbSession) kill() {
 	s.killMu.Lock()
 	if !s.reaping {
 		killProcessGroup(s.cmd)
-		killProcessGroup(s.rr)
+		if !s.serverReaped {
+			killProcessGroup(s.server)
+		}
 	}
 	s.killMu.Unlock()
 	_ = s.stdin.Close()
@@ -307,6 +331,9 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 	}
 	spec.BinaryPath = filepath.Join(dir, filepath.Base(abs))
 	replay := spec.ReplayTrace != ""
+	if replay && spec.Machine != nil {
+		return nil, errors.New("an rr recording cannot run on an emulated machine")
+	}
 	var rrPath, rrTTY string
 	if replay {
 		var err error
@@ -317,11 +344,25 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 		rrTTY = spec.TTY
 		spec.TTY, spec.WorkDir, spec.StdinPath, spec.Args, spec.RecordMaxInsns = "", "", "", nil, 0
 	}
+	var qemu, serial string
+	var start uint64
+	if spec.Machine != nil {
+		if qemu, err = exec.LookPath(QEMU); err != nil {
+			return nil, errors.New(QEMU + " not found on PATH")
+		}
+		if start, err = machineEntry(*spec.Machine, spec.BinaryPath); err != nil {
+			return nil, err
+		}
+		serial = spec.TTY
+		spec.TTY, spec.WorkDir, spec.StdinPath, spec.Args, spec.RecordMaxInsns = "", "", "", nil, 0
+		spec.StopAtMain, spec.StopAtEntry = false, true
+	}
+	local := !replay && spec.Machine == nil // GDB runs the program itself
 	if strings.ContainsAny(spec.WorkDir, "\x00\n\r") {
 		return nil, errors.New("working directory contains unsupported control character (NUL/CR/LF)")
 	}
 	var script string
-	if !replay {
+	if local {
 		if script, err = launcherScript(spec.BinaryPath, spec.Args, spec.StdinPath); err != nil {
 			return nil, err
 		}
@@ -336,7 +377,10 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 	configureProcessGroup(cmd)
 	shell := "/bin/sh"
 	var launcher *os.File
-	if !replay {
+	if spec.Machine != nil {
+		cmd.Dir = dir // where its socket is
+	}
+	if local {
 		if launcher, shell, err = writeLauncher(script); err != nil {
 			return nil, fmt.Errorf("write the program launcher: %w", err)
 		}
@@ -412,6 +456,10 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 		s.replay, s.stopAtMain, s.startKnown = true, spec.StopAtMain, make(chan struct{})
 		s.recordMode, s.recordMax = RecordReplay, 0
 	}
+	if spec.Machine != nil {
+		s.machineDir, s.machineStart = dir, start
+		s.lines = loadLineTable(spec.BinaryPath)
+	}
 	s.conn.setOnRecord(s.handleRecord)
 	// Publish before the first command so a concurrent Stop can end startup.
 	e.sessMu.Lock()
@@ -449,7 +497,7 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 	s.gatherMu.Unlock()
 
 	setup := startupCommands(spec)
-	if !replay {
+	if local {
 		// The launcher is only run when GDB starts the program through SHELL.
 		setup = append(setup, "-gdb-set startup-with-shell on")
 	} else {
@@ -484,6 +532,12 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 		}
 		return s.events, nil
 	}
+	if spec.Machine != nil {
+		if err := s.attachMachine(ctx, qemu, spec, serial); err != nil {
+			return fail(err)
+		}
+		return s.events, nil
+	}
 
 	entry := entryCommands(spec)
 	for _, mi := range entry[:len(entry)-1] {
@@ -504,9 +558,11 @@ func (e *GDBEngine) runEvents(s *gdbSession) {
 	defer e.teardown(s)
 	attachStop := s.replay // the first *stopped of a replay is the attach itself
 	var trace traceReader
+	var notice string // what GDB says about a signal that stops a machine, held until the stop
 	for {
 		rec, ok := s.conn.next()
 		if !ok {
+			s.reportServerExit()
 			return
 		}
 		switch rec.Kind {
@@ -519,6 +575,10 @@ func (e *GDBEngine) runEvents(s *gdbSession) {
 			}
 			if rec.Kind == '&' {
 				trace.drop() // the error that cut a row short, if there was one
+			}
+			if rec.Kind == '~' && s.machineDir != "" && (notice != "" || isSignalNotice(rec.Text)) {
+				notice += rec.Text
+				continue
 			}
 			s.emit(Event{Kind: EventOutput, Text: s.hideStartGuard(rec.Text)})
 			if rec.Kind == '&' && !s.recoverSilentRefusal() {
@@ -566,6 +626,13 @@ func (e *GDBEngine) runEvents(s *gdbSession) {
 					s.emit(Event{Kind: EventRunning})
 				}
 			case "stopped":
+				if notice != "" {
+					c := s.counted.Load()
+					if extractField(rec.Line, "signal-name") != "SIGINT" || c == nil || c.cancelled.Load() {
+						s.emit(Event{Kind: EventOutput, Text: notice})
+					} // else it is the interrupt of changeStops
+					notice = ""
+				}
 				if attachStop {
 					attachStop = false
 					// The start position must be read before anyone can act.
@@ -587,6 +654,13 @@ func (e *GDBEngine) runEvents(s *gdbSession) {
 					cancel()
 					return
 				}
+				// Before anything that waits for a stop of its own takes it.
+				if s.isShutdownStop(rec.Line) {
+					if s.machineShutdown(rec.Line) {
+						return
+					}
+					continue
+				}
 				if s.synthStop.Swap(false) {
 					continue // already published as a logpoint-error stop
 				}
@@ -602,7 +676,7 @@ func (e *GDBEngine) runEvents(s *gdbSession) {
 					if s.runToEntry(line) {
 						continue
 					}
-				} else if s.entryBP != "" && extractField(line, "bkptno") == s.entryBP {
+				} else if s.atEntryBP(line) {
 					_, frame, _ := strings.Cut(line, "frame=")
 					line = `*stopped,signal-name="0",frame=` + frame // as starti reports it
 				}
@@ -612,13 +686,31 @@ func (e *GDBEngine) runEvents(s *gdbSession) {
 	}
 }
 
+// atEntryBP reports whether line is the stop runToEntry asked for. A machine is
+// known by the address too, and only once: GDB names a breakpoint of the user's
+// there instead, and the program can come back.
+func (s *gdbSession) atEntryBP(line string) bool {
+	if s.machineStart != 0 {
+		at, _ := parseHexUint64(extractField(line, "addr"))
+		if at != s.machineStart {
+			return false
+		}
+		s.machineStart = 0
+		return true
+	}
+	return s.machineDir == "" && s.entryBP != "" && extractField(line, "bkptno") == s.entryBP
+}
+
 // runToEntry resumes a program that stoppedLine reports in the dynamic loader,
 // to stop at its entry point. It reports false when the program is there
 // already, as a static one is, or cannot be sent there.
 func (s *gdbSession) runToEntry(stoppedLine string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
-	entry, err := readAuxvEntry(s.ensureInferiorPID(ctx))
+	entry, err := s.machineStart, error(nil)
+	if s.machineDir == "" {
+		entry, err = readAuxvEntry(s.ensureInferiorPID(ctx))
+	}
 	if err == nil {
 		if at, _ := parseHexUint64(extractField(stoppedLine, "addr")); at == entry {
 			return false
@@ -772,19 +864,26 @@ func (e *GDBEngine) teardown(s *gdbSession) {
 	s.deadOnce.Do(func() { close(s.dead) })
 	s.killMu.Lock()
 	killProcessGroup(s.cmd) // the unreaped zombie still holds the pid, so this cannot hit a reused one
-	killProcessGroup(s.rr)
+	if !s.serverReaped {
+		killProcessGroup(s.server)
+	}
 	s.reaping = true
 	s.killMu.Unlock()
 	_ = s.stdin.Close()
 	_ = s.cmd.Wait()
-	_ = s.launcher.Close() // an error for a replay, which has none
+	_ = s.launcher.Close() // an error for a replay or a machine, which have none
 	_ = s.stdout.Close()
-	if s.rr != nil {
-		_ = s.rr.Wait()
-		for _, f := range s.rrPipes {
+	if s.server != nil {
+		if !s.serverReaped {
+			_ = s.server.Wait()
+		}
+		for _, f := range s.serverPipes {
 			_ = f.Close()
 		}
-		s.rrIO.Wait()
+		if s.qmp != nil {
+			_ = s.qmp.Close()
+		}
+		s.serverIO.Wait()
 	}
 	e.clearSession(s)
 
@@ -1125,6 +1224,11 @@ func (e *GDBEngine) EvalConsole(cmd string) error {
 			}
 		}
 	}
+	if s.machineDir != "" {
+		if handled, err := e.machineCommand(s, trimmed); handled {
+			return err
+		}
+	}
 	// Typed steps run like the buttons, which keep a pushf or popf from leaving
 	// the trap flag set.
 	handled, trimmed, err := e.typedStep(s, trimmed)
@@ -1206,6 +1310,9 @@ func (e *GDBEngine) runExec(backward bool, prep func(s *gdbSession) (mi, tempBPN
 	if s.wedged.Load() {
 		return fmt.Errorf("%w: GDB cannot resume after the unrecordable instruction; restart the debug session", ErrRecordUnsupported)
 	}
+	if s.shutDown.Load() {
+		return ErrMachineReset
+	}
 	s.editMu.Lock()
 	claimed := s.running.CompareAndSwap(false, true)
 	s.editMu.Unlock()
@@ -1260,6 +1367,13 @@ func (e *GDBEngine) runExec(backward bool, prep func(s *gdbSession) (mi, tempBPN
 	if !backward {
 		if c := s.counted.Load(); c != nil {
 			go s.countSteps(c)
+			return nil
+		}
+		if s.machineDir != "" {
+			c := &countedStep{done: make(chan struct{}), edits: make(chan liveEdit)}
+			c.live.Store(mi == "-exec-continue")
+			s.counted.Store(c)
+			go s.driveMachine(c, mi)
 			return nil
 		}
 		s.stopRecordingBeforeUnrecordable()
@@ -1351,6 +1465,18 @@ func (e *GDBEngine) Interrupt() error {
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
 	_, err := s.conn.command(ctx, "-exec-interrupt")
+	for err == nil && c != nil && s.machineDir != "" {
+		// QEMU ignores one that arrives while GDB looks at the condition of a
+		// breakpoint.
+		select {
+		case <-c.done:
+			return nil
+		case <-s.dead:
+			return nil
+		case <-time.After(interruptGrace / 4):
+			_, err = s.conn.command(ctx, "-exec-interrupt")
+		}
+	}
 	if c != nil {
 		return nil // the step ends after this batch in any case
 	}
@@ -1503,7 +1629,7 @@ func (e *GDBEngine) SetBreakpoints(bps []Breakpoint) error {
 	if s == nil || s.ended.Load() {
 		return ErrNotActive
 	}
-	return s.setBreakpoints(context.Background(), bps)
+	return s.changeStops(func() error { return s.setBreakpoints(context.Background(), bps) })
 }
 
 // BreakpointsAt implements Engine.
@@ -1771,7 +1897,7 @@ func (e *GDBEngine) SetAddressBreakpoints(addrs []uint64) error {
 	if s == nil || s.ended.Load() {
 		return ErrNotActive
 	}
-	return s.setAddressBreakpoints(context.Background(), addrs)
+	return s.changeStops(func() error { return s.setAddressBreakpoints(context.Background(), addrs) })
 }
 
 func (s *gdbSession) setAddressBreakpoints(ctx context.Context, addrs []uint64) error {
@@ -1876,10 +2002,10 @@ func (s *gdbSession) handleRecord(rec miRecord) bool {
 			s.recordMu.Unlock()
 		}
 	}
-	if rec.Kind == '~' || rec.Kind == '&' {
+	if rec.Kind == '~' || rec.Kind == '&' || rec.Kind == '@' && s.machineDir != "" {
 		s.recordMu.Lock()
 		capturing := s.capturing
-		if capturing && rec.Kind == '~' { // errors reach the caller through the command
+		if capturing && rec.Kind != '&' { // errors reach the caller through the command
 			s.captured.WriteString(rec.Text)
 		}
 		s.recordMu.Unlock()
@@ -2143,7 +2269,17 @@ func (e *GDBEngine) SetNextInstruction(addr uint64) error {
 		return fmt.Errorf("0x%x: %w", addr, ErrMidInstruction)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
-	_, err = s.conn.command(ctx, fmt.Sprintf("-gdb-set var $pc=0x%x", addr))
+	pc := addr
+	s.gatherMu.Lock()
+	m := s.lastSnap.Machine
+	s.gatherMu.Unlock()
+	if m != nil && m.Bits != 64 {
+		if pc = m.codeOffset(addr); pc > uint64(m.Segments[0].Limit) {
+			cancel()
+			return fmt.Errorf("set next instruction 0x%x: outside the code segment", addr)
+		}
+	}
+	_, err = s.conn.command(ctx, fmt.Sprintf("-gdb-set var $pc=0x%x", pc))
 	cancel()
 	if err != nil {
 		return fmt.Errorf("set next instruction 0x%x: %w", addr, err)
@@ -2217,8 +2353,12 @@ func (e *GDBEngine) Stop() {
 }
 
 // ensureInferiorPID returns the debuggee's PID, asking GDB for it the first time
-// the stop events have not already supplied it, or 0 when it is unknown.
+// the stop events have not already supplied it, or 0 when it is unknown or the
+// session has no process.
 func (s *gdbSession) ensureInferiorPID(ctx context.Context) int {
+	if s.machineDir != "" {
+		return 0 // QEMU says 1, which is init on this computer
+	}
 	if pid := int(s.inferiorPID.Load()); pid > 0 {
 		return pid
 	}
@@ -2275,6 +2415,9 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 	if s.replay {
 		snap.StopReason, snap.Signal = replayStopReason(stoppedLine)
 	}
+	if s.shutDown.Load() {
+		snap.StopReason, snap.Signal = "cpu-reset", ""
+	}
 	if n, err := strconv.Atoi(extractField(stoppedLine, "line")); err == nil {
 		snap.Line = n
 	}
@@ -2300,6 +2443,7 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 	}
 	raw := parseRegisterValues(regRec.Line, s.regNames)
 	eflags := raw["eflags"]
+	machine, machineErr := s.readMachine(ctx, raw)
 
 	baseRegs, baseFlag, baseSIMD, baseHasPrev := s.prevRegs, s.prevFlag, s.prevSIMD, s.hasPrev
 	updatePrev := true
@@ -2334,6 +2478,11 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 	snap.RIP = raw["rip"]
 	snap.RSP = raw["rsp"]
 	snap.RBP = raw["rbp"]
+	if machine != nil {
+		machine.Control = decodeMachineControl(raw, baseRegs, baseHasPrev)
+		snap.Machine, snap.WordSize = machine, machine.Bits/8
+		snap.RIP, snap.RSP = machine.codeAddr(snap.RIP), machine.stackAddr(snap.RSP)
+	}
 	snap.Syscall = parseSyscallEvent(stoppedLine, raw)
 
 	if _, ok := s.syms.loadBias(); s.syms != nil && !ok {
@@ -2406,20 +2555,34 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 	// Read top 16 stack qwords (128 bytes) at $rsp; a failure leaves Stack empty.
 	// Pointer-looking values are classified and dereferenced through a per-stop
 	// memo so slots and registers sharing a target cost one read.
+	word := cmp.Or(snap.WordSize, 8)
 	var stackBytes []byte
 	if snap.RSP != 0 {
-		stackBytes, _ = s.readMemory(ctx, "$rsp", stackPreviewSize)
+		at := "$rsp"
+		if machine != nil {
+			at = fmt.Sprintf("0x%x", snap.RSP)
+		}
+		stackBytes, _ = s.readMemory(ctx, at, StackPreviewSlots*word)
 	}
 	readMemo := stopMemory(snap.RSP, stackBytes, func(addr uint64, n int) ([]byte, error) {
 		return s.readMemory(ctx, fmt.Sprintf("0x%x", addr), n)
 	})
-	snap.Disasm = s.disassembleAround(ctx, snap.RIP)
+	if machine != nil && machine.Bits != 64 {
+		snap.File, snap.Line = s.lines.lookup(snap.RIP)
+		snap.Disasm = s.machineDisasm(ctx, snap.RIP, machine.Bits)
+	} else {
+		snap.Disasm = s.disassembleAround(ctx, snap.RIP)
+	}
 	// Before the shorter reads of the pointers, which it then answers too.
-	snap.SyscallCall = syscallCall(snap.Syscall, snap.insnBytes(), snap.RIP, raw, maps, readMemo)
+	if s.machineDir == "" { // the kernel that would answer is not Linux
+		snap.SyscallCall = syscallCall(snap.Syscall, snap.insnBytes(), snap.RIP, raw, maps, readMemo)
+	}
 	if stackBytes != nil {
-		snap.Stack = make([]StackSlot, 0, len(stackBytes)/8)
-		for off := 0; off+8 <= len(stackBytes); off += 8 {
-			val := binary.LittleEndian.Uint64(stackBytes[off : off+8])
+		snap.Stack = make([]StackSlot, 0, len(stackBytes)/word)
+		for off := 0; off+word <= len(stackBytes); off += word {
+			var wide [8]byte
+			copy(wide[:], stackBytes[off:off+word])
+			val := binary.LittleEndian.Uint64(wide[:])
 			slot := StackSlot{
 				Offset:  off,
 				Address: snap.RSP + uint64(off),
@@ -2476,7 +2639,7 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 	snap.Record = s.currentRecordStatus()
 	if isFatalSignal(snap.Signal) && s.replay {
 		snap.Crash = replayCrash(&snap, raw) // never $_siginfo here
-	} else if isFatalSignal(snap.Signal) {
+	} else if isFatalSignal(snap.Signal) && s.machineDir == "" {
 		var siCode int
 		if cRec, cErr := s.conn.command(ctx, `-data-evaluate-expression "(int)$_siginfo.si_code"`); cErr == nil {
 			siCode, _ = strconv.Atoi(strings.TrimSpace(extractField(cRec.Line, "value")))
@@ -2499,9 +2662,13 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 		}
 		return binary.LittleEndian.Uint64(rawBytes[:8]), true
 	}
-	if preserveDelta {
-		// A republish of the same stop: report validity but no findings, so
-		// nothing is reported twice.
+	no64 := machine != nil && machine.Bits != 64
+	if no64 {
+		s.shadow.invalidate(machine.only64("calls are checked"))
+	}
+	if preserveDelta || no64 {
+		// Report validity but no findings: a republish of the same stop would
+		// report them twice, and the checks know only 64-bit code.
 		snap.ABI = s.shadow.report(nil)
 	} else {
 		snap.ABI = s.shadow.onStop(snap.RIP, snap.RSP, calleeSavedValues(raw), readQword, isOutermostFrame(frames))
@@ -2510,7 +2677,17 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 		}
 	}
 	snap.StepOut = decideStepOut(frames, &s.shadow, readQword)
-	s.unwind(ctx, &snap, preserveDelta)
+	if no64 {
+		snap.StepOut = StepOutState{Reason: machine.only64("Step Out works")}
+	}
+	if s.machineDir == "" {
+		s.unwind(ctx, &snap, preserveDelta)
+	} else {
+		snap.FramesReason = "call frames are not shown on an emulated machine"
+		if machineErr != nil {
+			snap.FramesReason = "shown as 64-bit code: " + machineErr.Error()
+		}
+	}
 
 	s.lastDisasm = snap.Disasm
 	if snap.File == "" && snap.Line == 0 {

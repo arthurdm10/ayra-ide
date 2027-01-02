@@ -17,7 +17,7 @@ BENCH_COUNT ?= 10
 WINDOW_FRAMES ?= 200x
 WINDOW_COUNT  ?= 6
 
-.PHONY: build run install uninstall test test-fast test-race vet lint perf bench bench-compare bench-window ci ci-static ci-test gdb-matrix rr-test check-links tidy-check vuln clean
+.PHONY: build run install uninstall test test-fast test-race vet lint perf bench bench-compare bench-window ci ci-static ci-test gdb-matrix rr-test qemu-test qemu-race check-links tidy-check vuln clean
 
 build:
 	$(GO) build -tags $(TAGS) -ldflags "$(LDFLAGS)" -o $(BIN) $(PKG)
@@ -59,7 +59,7 @@ test-race:
 	$(GO) test -race -tags $(TAGS) ./...
 
 vet:
-	$(GO) vet -tags "$(TAGS) windowbench" ./...
+	$(GO) vet -tags "$(TAGS) windowbench qemu" ./...
 
 lint:
 	golangci-lint run
@@ -121,6 +121,14 @@ vuln:
 # gdb-matrix runs the GDB integration and headless tests in containers for GDB 12-18.
 gdb-matrix:
 	CONTAINER=$(CONTAINER) bash scripts/gdb-matrix.sh
+
+# qemu-test runs the qemu-tagged machine tests in a container per pair of QEMU and GDB.
+qemu-test:
+	CONTAINER=$(CONTAINER) bash scripts/qemu-test.sh
+
+# qemu-race runs the same tests here, with the local QEMU and the race detector.
+qemu-race:
+	$(GO) test -race -count=1 -tags "$(TAGS) qemu" -run QEMU ./internal/debug ./internal/app
 
 # rr-test runs the rr-tagged replay tests in a container per pair of rr and GDB.
 rr-test:

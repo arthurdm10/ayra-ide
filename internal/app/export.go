@@ -244,8 +244,9 @@ func FormatValuesText(values []ValueEntry) string {
 // at most debug.StackPreviewSlots of them.
 func FormatStackText(snap debug.Snapshot) string {
 	var b strings.Builder
+	reg, _ := StackPointer(snap.WordSize)
 	for _, slot := range snap.Stack[:min(len(snap.Stack), debug.StackPreviewSlots)] {
-		fmt.Fprintf(&b, "[rsp+0x%02x] 0x%016X  0x%016X", slot.Offset, slot.Address, slot.Value)
+		fmt.Fprintf(&b, "[%s+0x%02x] 0x%016X  0x%016X", reg, slot.Offset, slot.Address, slot.Value)
 		if slot.Symbol != "" {
 			fmt.Fprintf(&b, "  <%s>", slot.Symbol)
 		}

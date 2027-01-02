@@ -176,6 +176,9 @@ func (e *GDBEngine) SetSyscallCatch(enabled bool) error {
 	if s.replay {
 		return errReplaySyscalls
 	}
+	if enabled && s.machineDir != "" {
+		return notInMachine("catch syscalls")
+	}
 	s.lockBPs()
 	defer s.bpMu.Unlock()
 	if enabled {
@@ -218,6 +221,9 @@ func (e *GDBEngine) ContinueUntilSyscall() error {
 		return errReplaySyscalls
 	}
 	return e.runExecWithPrep(func(s *gdbSession) (string, string, error) {
+		if s.machineDir != "" {
+			return "", "", notInMachine("continue until syscall")
+		}
 		s.lockBPs()
 		hasPersistent := s.syscallCatchNum != ""
 		if !hasPersistent {
@@ -270,6 +276,9 @@ func (e *GDBEngine) ContinueUntilExit() error {
 		return errReplaySyscalls
 	}
 	return e.runExecWithPrep(func(s *gdbSession) (string, string, error) {
+		if s.machineDir != "" {
+			return "", "", notInMachine("continue until exit")
+		}
 		if err := s.catchExits(); err != nil {
 			s.clearTempBPs(context.Background())
 			return "", "", fmt.Errorf("continue until exit: %w", err)
@@ -343,6 +352,9 @@ func (s *gdbSession) passThreadExit(stoppedLine string) bool {
 // breakpoints are removed on the next stop or error.
 func (e *GDBEngine) ContinueUntilCall() error {
 	return e.runExecWithPrep(func(s *gdbSession) (string, string, error) {
+		if err := s.need64("Continue until Call works"); err != nil {
+			return "", "", err
+		}
 		s.gatherMu.Lock()
 		rip := s.lastRIP
 		fallback := s.lastDisasm

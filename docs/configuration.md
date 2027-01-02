@@ -275,6 +275,7 @@ This matches `workspace.ProjectConfig` verbatim (all fields are optional):
   "extra_asm_flags": ["-w+all"],
   "extra_link_flags": ["-z", "noexecstack"],
   "link_libc": false,
+  "machine": "",
   "tests_dir": "tests"
 }
 ```
@@ -292,6 +293,7 @@ This matches `workspace.ProjectConfig` verbatim (all fields are optional):
 | `extra_asm_flags` | `[]string` | `[]` | Extra flags appended directly to the assembler command (blank elements are dropped). Relative `-I` directories are taken from the workspace root. The assembler runs in a temporary directory, so write any other path in full. |
 | `extra_link_flags` | `[]string` | `[]` | Extra flags appended directly to the linker command (blank elements are dropped). |
 | `link_libc` | `bool` | `false` | When `true`, links with `gcc -no-pie -g` for libc `main` programs instead of `ld` (requires `gcc` on `PATH`). |
+| `machine` | `string` | `""` | `"boot-sector"` or `"kernel"` builds a program without an operating system, and Run and Debug boot it in QEMU. See [Boot sectors and kernels](bare-metal.md). |
 | `tests_dir` | `string` | `""` | Workspace-relative directory of testcase fixtures for `Run Testcases`; `tests` when empty, `"."` for the workspace root. |
 | `disable_ai` | `bool` | `false` | `true` turns AI Explain off for this project. A project file cannot turn it on. A `.ayra.json` that cannot be read or parsed also turns it off, and so does a key that differs only in case, `_` or `-` (such as `disableAI`), unless its value is `false`. See [AI Explain](ai-explain.md). |
 

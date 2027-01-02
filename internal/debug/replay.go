@@ -374,7 +374,7 @@ func recordingEnd(ctx context.Context, rrPath, trace string, pid int) replayPos 
 // although GDB did not say so. Call it holding gatherMu.
 func (s *gdbSession) atUnreportedEnd(ctx context.Context) bool {
 	if s.endPos == (replayPos{}) {
-		s.endPos = recordingEnd(ctx, s.rr.Path, s.rr.Args[len(s.rr.Args)-1], s.ensureInferiorPID(ctx))
+		s.endPos = recordingEnd(ctx, s.server.Path, s.server.Args[len(s.server.Args)-1], s.ensureInferiorPID(ctx))
 	}
 	return s.endPos != replayPos{} && s.replayPosition(ctx) == s.endPos
 }
@@ -444,57 +444,16 @@ func (s *gdbSession) dropStartGuard() {
 	_, _ = s.conn.command(ctx, "-break-delete "+num)
 }
 
-// serveReplay starts `rr replay` in its own process group and returns the
-// address it listens on. teardown kills and reaps it.
+// serveReplay starts `rr replay` and returns the address it listens on.
 func (s *gdbSession) serveReplay(ctx context.Context, rrPath, trace, tty string) (string, error) {
 	cmd := exec.Command(rrPath, rrReplayArgs(trace, tty)...)
-	configureProcessGroup(cmd)
-	errR, errW, err := os.Pipe()
-	if err != nil {
-		return "", fmt.Errorf("rr stderr pipe: %w", err)
-	}
-	pipes := []*os.File{errR}
-	var outR, outW *os.File
-	if tty == "" { // otherwise rr writes the program's output to the tty
-		if outR, outW, err = os.Pipe(); err != nil {
-			_ = errR.Close()
-			_ = errW.Close()
-			return "", fmt.Errorf("rr stdout pipe: %w", err)
-		}
-		cmd.Stdout = outW
-		pipes = append(pipes, outR)
-	}
-	cmd.Stderr = errW
-
 	ready := make(chan string, 1)
 	exited := make(chan string, 1)
-	// Starting under killMu means a concurrent Stop either sees rr or stops us
-	// from starting it.
-	s.killMu.Lock()
-	if s.isDead() {
-		err = ErrNotActive
-	} else {
-		err = cmd.Start()
-	}
-	// rr holds its own copies; ours would keep the pipes from reaching EOF
-	// when it exits.
-	_ = errW.Close()
-	if outW != nil {
-		_ = outW.Close()
-	}
+	// Without a tty, the program's output is on rr's stdout.
+	err := s.startServer(cmd, tty == "", func(r io.Reader) { s.readReplayLog(r, ready, exited) })
 	if err != nil {
-		s.killMu.Unlock()
-		for _, f := range pipes {
-			_ = f.Close()
-		}
 		return "", fmt.Errorf("start rr replay: %w", err)
 	}
-	s.rr, s.rrPipes = cmd, pipes
-	s.rrIO.Go(func() { s.readReplayLog(errR, ready, exited) })
-	if outR != nil {
-		s.rrIO.Go(func() { _, _ = io.Copy(outputWriter{s}, outR) })
-	}
-	s.killMu.Unlock()
 
 	select {
 	case addr := <-ready:

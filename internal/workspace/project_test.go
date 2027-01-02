@@ -95,3 +95,32 @@ func TestLoadProjectConfigUnknownKeys(t *testing.T) {
 		})
 	}
 }
+
+func TestNormalizeProjectConfigMachine(t *testing.T) {
+	tests := []struct {
+		name     string
+		cfg      ProjectConfig
+		machine  string
+		linkLibc bool
+		warning  string // part of the only warning; "" for none
+	}{
+		{"none", ProjectConfig{LinkLibc: true}, "", true, ""},
+		{"boot sector", ProjectConfig{Machine: " Boot-Sector "}, MachineBootSector, false, ""},
+		{"kernel", ProjectConfig{Machine: "kernel"}, MachineKernel, false, ""},
+		{"unknown", ProjectConfig{Machine: "uefi", LinkLibc: true}, "", true, `unsupported machine "uefi"`},
+		{"libc", ProjectConfig{Machine: "kernel", LinkLibc: true}, MachineKernel, false, "link_libc"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, warnings := NormalizeProjectConfig(t.TempDir(), tt.cfg)
+			assert.Equal(t, tt.machine, got.Machine)
+			assert.Equal(t, tt.linkLibc, got.LinkLibc)
+			if tt.warning == "" {
+				assert.Empty(t, warnings)
+				return
+			}
+			require.Len(t, warnings, 1)
+			assert.Contains(t, warnings[0], tt.warning)
+		})
+	}
+}

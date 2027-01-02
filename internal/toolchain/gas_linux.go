@@ -157,6 +157,9 @@ func buildELF64(
 		asmLog = relocateClangLog(asmLog, asmInput, expanded)
 	}
 	if asmErr != nil {
+		if kind == KindNASM && req.Machine != "" {
+			asmLog += orgHint(asmLog)
+		}
 		return &BuildResult{
 			Assembler:  kind,
 			SourcePath: srcPath,
@@ -189,12 +192,19 @@ func buildELF64(
 		linkArgs = append(linkArgs, "-o", binPath, objPath)
 	} else {
 		linkBin = "ld"
-		linkArgs = make([]string, 0, len(req.ExtraLink)+3)
+		if req.Machine != "" {
+			if linkArgs, err = machineLinkArgs(req.Machine, workDir, req.ExtraLink); err != nil {
+				return nil, err
+			}
+		}
 		linkArgs = append(linkArgs, req.ExtraLink...)
 		linkArgs = append(linkArgs, "-o", binPath, objPath)
 	}
 
 	ldCmd := exec.CommandContext(ctx, linkBin, linkArgs...)
+	if req.Machine != "" { // a linker script of the project is named relative to it
+		ldCmd.Dir = strings.TrimSpace(req.WorkDir)
+	}
 	var ldOut bytes.Buffer
 	ldCmd.Stdout = &ldOut
 	ldCmd.Stderr = &ldOut
@@ -205,6 +215,21 @@ func buildELF64(
 			BuildLog:   asmLog + ldOut.String(),
 			BuildTime:  time.Since(start),
 		}, fmt.Errorf("link failed: %w", err)
+	}
+
+	var imagePath string
+	if req.Machine == MachineBootSector {
+		image, imageLog, err := flattenImage(ctx, workDir, binPath)
+		ldOut.WriteString(imageLog)
+		if err != nil {
+			return &BuildResult{
+				Assembler:  kind,
+				SourcePath: srcPath,
+				BuildLog:   asmLog + ldOut.String(),
+				BuildTime:  time.Since(start),
+			}, fmt.Errorf("boot image failed: %w", err)
+		}
+		imagePath = image
 	}
 
 	var size int64
@@ -226,6 +251,7 @@ func buildELF64(
 		BuildLog:    asmLog + ldOut.String(),
 		BuildTime:   time.Since(start),
 		ListingPath: lstPath,
+		ImagePath:   imagePath,
 	}, nil
 }
 

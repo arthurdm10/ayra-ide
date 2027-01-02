@@ -76,6 +76,15 @@ func (c *Controller) RunBuildAndExec(src, tabID string) {
 			return
 		}
 
+		machine := plan.Req.Machine != ""
+		var qemu string
+		if machine {
+			var ok bool
+			if qemu, ok = c.findQEMU(); !ok {
+				return
+			}
+		}
+
 		buildCtx, cancel := context.WithTimeout(runCtx, defaultBuildTimeout)
 		defer cancel()
 
@@ -120,7 +129,7 @@ func (c *Controller) RunBuildAndExec(src, tabID string) {
 		))
 		c.setStatus(statusWarn, "Running...")
 
-		cs, err := c.openConsole()
+		cs, err := c.openConsole(machine)
 		if err != nil {
 			c.setStatus(statusErr, "Run error")
 			c.AppendLog("[run] cannot open console: " + err.Error())
@@ -132,7 +141,12 @@ func (c *Controller) RunBuildAndExec(src, tabID string) {
 		c.mu.Unlock()
 		c.notify()
 
-		rr, err := toolchain.RunConsole(runCtx, br.BinaryPath, plan.Args, plan.WorkDir, cs.slave, toolchain.RunLimit{CPU: runTimeout})
+		program, args, dir, limit := br.BinaryPath, plan.Args, plan.WorkDir, toolchain.RunLimit{CPU: runTimeout}
+		if machine {
+			program, limit = qemu, toolchain.RunLimit{} // an operating system idles until it is stopped
+			dir, args = machineRunArgs(br)
+		}
+		rr, err := toolchain.RunConsole(runCtx, program, args, dir, cs.slave, limit)
 		stopped := runCtx.Err() != nil
 		c.mu.Lock()
 		c.console = nil
@@ -158,6 +172,12 @@ func (c *Controller) RunBuildAndExec(src, tabID string) {
 		if rr.TimedOut {
 			c.setStatus(statusErr, fmt.Sprintf("Timed out (%v)", runTimeout))
 			c.AppendLog(fmt.Sprintf("[run] stopped the program after %v of processor time: it may be in an endless loop (toolchain.run_timeout_sec; 0 = no limit)", runTimeout))
+			return
+		}
+
+		if machine {
+			c.setStatus(statusOk, fmt.Sprintf("Machine stopped (%d)", rr.ExitCode))
+			c.AppendLog(fmt.Sprintf("[run] the machine stopped after %v (QEMU exit status %d). If you did not expect that, Debug shows where", rr.Duration.Round(time.Millisecond), rr.ExitCode))
 			return
 		}
 
@@ -208,6 +228,9 @@ func (c *Controller) prepareBuildLocked(src, id string, orDisk bool) (plan build
 		req.ExtraAsm = slices.Clone(proj.ExtraAsmFlags)
 		req.ExtraLink = slices.Clone(proj.ExtraLinkFlags)
 		req.LinkLibc = proj.LinkLibc
+		if !doc.Scratch {
+			req.Machine = proj.Machine
+		}
 	}
 
 	docID := doc.ID

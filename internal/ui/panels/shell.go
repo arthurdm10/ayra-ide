@@ -375,13 +375,16 @@ type Shell struct {
 	dimTh *uitheme.ResolvedTheme
 
 	// Scrollable panel lists
-	regList     widget.List
-	stackList   widget.List
-	vmmapList   widget.List
-	historyList widget.List
-	historyRows []widget.Clickable
-	consoleList widget.List
-	diagRows    []widget.Clickable
+	regList   widget.List
+	stackList widget.List
+	vmmapList widget.List
+	// The Screen tab scrolls its lines with the first and its columns with the second.
+	screenList, screenColumns widget.List
+	machine                   machineView
+	historyList               widget.List
+	historyRows               []widget.Clickable
+	consoleList               widget.List
+	diagRows                  []widget.Clickable
 }
 
 // NewShell constructs a Shell connected to ctrl and fonts, initializing the
@@ -472,6 +475,7 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 	s.simdList.Axis = layout.Vertical
 	s.watchList.Axis = layout.Vertical
 	s.vmmapList.Axis = layout.Vertical
+	s.screenList.Axis = layout.Vertical
 	s.historyList.Axis = layout.Vertical
 	s.consoleList.Axis = layout.Vertical
 	s.consoleInput.SingleLine = true
@@ -1438,6 +1442,10 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		return false
 	case app.CmdFocusVMMap:
 		s.showInspectorTab(inspectorTabVMMap)
+		s.focusPanel(gtx, panelInspector)
+		return false
+	case app.CmdFocusScreen:
+		s.showInspectorTab(inspectorTabScreen)
 		s.focusPanel(gtx, panelInspector)
 		return false
 	case app.CmdConsoleFocus:

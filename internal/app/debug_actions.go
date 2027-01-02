@@ -158,7 +158,7 @@ func (c *Controller) startDebug(src, docID string, opts startOptions) {
 		return
 	}
 	plan, ok := c.prepareBuildLocked(src, docID, opts.orDisk)
-	if !ok {
+	if !ok || replay && plan.Req.Machine != "" && c.refuseMachineLocked("[rr] Record and Replay") {
 		c.mu.Unlock()
 		c.notify()
 		return
@@ -174,6 +174,7 @@ func (c *Controller) startDebug(src, docID string, opts startOptions) {
 	c.traceRun = opts.trace
 	c.trace.reset()
 	gen := c.debugGen
+	c.debugMachine = plan.Req.Machine != ""
 	c.debugReplay = replay // for RestartDebug, even when this start fails
 	c.debugState = DebugStarting
 	c.statusKind = statusWarn
@@ -229,6 +230,12 @@ func (c *Controller) startDebug(src, docID string, opts startOptions) {
 			}
 		}
 
+		if req.Machine != "" {
+			if _, ok := c.findQEMU(); !ok {
+				return
+			}
+		}
+
 		br := prevBuild
 		if reuse {
 			c.AppendLog("[rr] replaying the same recording")
@@ -275,7 +282,7 @@ func (c *Controller) startDebug(src, docID string, opts startOptions) {
 			c.AppendLog(ann.problems...)
 		}
 
-		lp := launchPlan{br: br, docID: plan.DocID, ann: ann}
+		lp := launchPlan{machine: req.Machine != "", br: br, docID: plan.DocID, ann: ann}
 		lp.prepare = func(cs *consoleSession) (debug.LaunchSpec, string, bool) {
 			var traceDir string
 			if reuse {
@@ -311,7 +318,7 @@ func (c *Controller) startDebug(src, docID string, opts startOptions) {
 				syntax = "intel"
 			}
 
-			return debug.LaunchSpec{
+			spec := debug.LaunchSpec{
 				BinaryPath:  br.BinaryPath,
 				Breakpoints: launchBPs,
 				Args:        plan.Args,
@@ -320,7 +327,11 @@ func (c *Controller) startDebug(src, docID string, opts startOptions) {
 				Syntax:      syntax,
 				StopAtMain:  req.LinkLibc,
 				ReplayTrace: traceDir,
-			}, root, true
+			}
+			if req.Machine != "" {
+				spec.Machine = new(machineSpec(br))
+			}
+			return spec, root, true
 		}
 		launched = c.launchDebugLockedOut(gen, lp)
 	})
@@ -332,9 +343,10 @@ func (c *Controller) startDebug(src, docID string, opts startOptions) {
 // launchPlan is what launchDebugLockedOut needs of a program that is ready to
 // debug.
 type launchPlan struct {
-	br    *toolchain.BuildResult // the session owns it, and cleans it up
-	docID string                 // document br was built from; "" for none
-	ann   sessionAnnotations
+	machine bool                   // it boots a machine
+	br      *toolchain.BuildResult // the session owns it, and cleans it up
+	docID   string                 // document br was built from; "" for none
+	ann     sessionAnnotations
 	// binary marks an opened file: its breakpoints wait for the first published
 	// stop, which tells the load address.
 	binary bool
@@ -350,7 +362,7 @@ type launchPlan struct {
 // session is live; on false it has released everything plan held.
 func (c *Controller) launchDebugLockedOut(gen uint64, plan launchPlan) bool {
 	br := plan.br
-	cs, err := c.openConsole()
+	cs, err := c.openConsole(plan.machine)
 	if err != nil {
 		_ = br.Cleanup()
 		c.setStatus(statusErr, "Debug start failed")
@@ -584,6 +596,8 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 			switch {
 			case snap.StopReason == "replay-end" || snap.Record.AtHistoryEnd:
 				verb = "End of recording"
+			case snap.StopReason == "cpu-reset":
+				verb = "CPU reset (triple fault)"
 			case snap.Signal == "SIGINT":
 				verb = "Interrupted"
 			}
@@ -591,7 +605,11 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 			if mapped {
 				c.statusText = fmt.Sprintf("%s @ line %d (RIP 0x%x)", verb, c.activeLine, snap.RIP)
 			} else {
-				c.statusText = fmt.Sprintf("%s @ 0x%x (no source)", verb, snap.RIP)
+				where := "no source"
+				if snap.Machine != nil && snap.Line == 0 {
+					where = outsideProgram(snap.RIP)
+				}
+				c.statusText = fmt.Sprintf("%s @ 0x%x (%s)", verb, snap.RIP, where)
 			}
 			if bp := snap.Breakpoint; bp != nil && snap.StopReason != "refresh" {
 				if _, ok := c.debugAnn.asserts[*bp]; ok {
@@ -647,8 +665,14 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 				c.statusText = fmt.Sprintf("line %d was not reached", throughLine)
 			} else {
 				c.statusText = fmt.Sprintf("Process exited (%d)", ev.ExitCode)
+				if c.debugMachine {
+					c.statusText = fmt.Sprintf("Machine stopped (%d)", ev.ExitCode)
+				}
 			}
 			msg := fmt.Sprintf("[debug] exited with code %d", ev.ExitCode)
+			if c.debugMachine {
+				msg = fmt.Sprintf("[debug] the machine stopped (QEMU exit status %d)", ev.ExitCode)
+			}
 			if ev.Text != "" {
 				msg += " (" + ev.Text + ")"
 			}

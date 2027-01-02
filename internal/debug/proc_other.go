@@ -12,3 +12,5 @@ func killProcessGroup(cmd *exec.Cmd) {
 	}
 	_ = cmd.Process.Kill()
 }
+
+func startWithParent(cmd *exec.Cmd, _ <-chan struct{}) error { return cmd.Start() }

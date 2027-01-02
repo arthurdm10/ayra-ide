@@ -24,6 +24,9 @@ func (e *GDBEngine) SetRecording(enabled bool) error {
 	if s.replay {
 		return errors.New("an rr replay is already a complete recording")
 	}
+	if enabled && s.machineDir != "" {
+		return errors.New("GDB cannot record a machine")
+	}
 	if s.wedged.Load() {
 		return fmt.Errorf("%w: GDB cannot resume after the unrecordable instruction; restart the debug session", ErrRecordUnsupported)
 	}

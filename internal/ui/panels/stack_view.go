@@ -60,7 +60,7 @@ func (v *stackView) update(d *debug.Snapshot) {
 	if sameStack(&v.of, d) {
 		return
 	}
-	v.of = debug.Snapshot{RSP: d.RSP, RBP: d.RBP, Stack: d.Stack, Frames: d.Frames, FramesReason: d.FramesReason}
+	v.of = debug.Snapshot{WordSize: d.WordSize, RSP: d.RSP, RBP: d.RBP, Stack: d.Stack, Frames: d.Frames, FramesReason: d.FramesReason}
 	v.rows = buildStackRows(d)
 	for len(v.clicks) < len(v.rows) {
 		v.clicks = append(v.clicks, widget.Clickable{})
@@ -69,7 +69,7 @@ func (v *stackView) update(d *debug.Snapshot) {
 }
 
 func sameStack(a, b *debug.Snapshot) bool {
-	return a.RSP == b.RSP && a.RBP == b.RBP && a.FramesReason == b.FramesReason &&
+	return a.WordSize == b.WordSize && a.RSP == b.RSP && a.RBP == b.RBP && a.FramesReason == b.FramesReason &&
 		slices.EqualFunc(a.Stack, b.Stack, func(x, y debug.StackSlot) bool {
 			return x.Address == y.Address && x.Value == y.Value && x.Symbol == y.Symbol &&
 				x.Class == y.Class && slices.Equal(x.Chain, y.Chain)
@@ -89,18 +89,19 @@ func buildStackRows(d *debug.Snapshot) []stackRow {
 	}
 	rows := make([]stackRow, 0, len(d.Stack)+3*len(d.Frames)+1)
 	base := d.Stack[0].Address
-	end := base + 8*uint64(len(d.Stack))
+	reg, word := app.StackPointer(d.WordSize)
+	end := base + word*uint64(len(d.Stack))
 	next := base // the first address without a row
 	nth := 0
 	addSlot := func(frame int, l debug.SlotLabel) {
 		if l.Addr > next {
 			rows = append(rows, stackRow{kind: rowGap, text: fmt.Sprintf("… %d bytes not shown", l.Addr-next), frame: frame, slot: -1})
 		}
-		next = l.Addr + 8
+		next = l.Addr + word
 		hex := fmt.Sprintf("0x%X", l.Value)
 		r := stackRow{
 			// An address of the program has up to 12 digits.
-			text: fmt.Sprintf("%-9s %*s", fmt.Sprintf("rsp+0x%02x", l.Addr-base), max(len("0x7FFFFFFFFFFF")-len(hex), 0), ""), hex: hex,
+			text: fmt.Sprintf("%-9s %*s", fmt.Sprintf("%s+0x%02x", reg, l.Addr-base), max(len("0x7FFFFFFFFFFF")-len(hex), 0), ""), hex: hex,
 			addr: l.Addr, value: l.Value, frame: frame, slot: -1, nth: nth,
 		}
 		nth++
@@ -113,8 +114,8 @@ func buildStackRows(d *debug.Snapshot) []stackRow {
 			r.mark = registerMark(d, l.Addr)
 		}
 		r.role = strings.TrimSpace(r.label + "  " + r.mark)
-		if off := l.Addr - base; off%8 == 0 && l.Addr < end {
-			r.slot = int(off / 8)
+		if off := l.Addr - base; off%word == 0 && l.Addr < end {
+			r.slot = int(off / word)
 			// The label of a return address says all that these would.
 			if s := d.Stack[r.slot]; l.Kind != debug.SlotReturn || r.danger {
 				r.chain = stackChain(s)

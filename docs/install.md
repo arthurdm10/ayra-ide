@@ -135,7 +135,7 @@ Tell the user:
 
 - how to start it: **Ayra IDE** in the application menu, or `ayra-ide <folder or file>`
 - that Ayra does not sandbox the programs it builds and runs, so code they don't trust belongs in a virtual machine
-- which optional tools they could add: `clang` (a third assembler), `rr` (record and replay), `fontconfig` (lists their fonts), and an `xdg-desktop-portal` backend, `zenity` or `kdialog` for file dialogs if their desktop has none
+- which optional tools they could add: `clang` (a third assembler), `rr` (record and replay), `qemu-system-x86_64` (boot sectors and kernels; see [the packages](bare-metal.md#requirements)), `fontconfig` (lists their fonts), and an `xdg-desktop-portal` backend, `zenity` or `kdialog` for file dialogs if their desktop has none
 
 ## Updating
 

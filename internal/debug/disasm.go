@@ -382,7 +382,13 @@ func (s *gdbSession) isInstructionStart(ctx context.Context, addr uint64) (bool,
 	}
 	s.gatherMu.Lock()
 	_, known := s.knownInsns[addr]
+	shown := isAddrInDisasmStart(s.lastDisasm, addr)
 	s.gatherMu.Unlock()
+	if s.machineDir != "" {
+		// Boot code loads other code over its own, so what was known may be gone.
+		// GDB cannot tell either. The breakpoint does not change the memory.
+		return shown || s.lines.starts(addr), nil
+	}
 	if known {
 		return true, nil
 	}
