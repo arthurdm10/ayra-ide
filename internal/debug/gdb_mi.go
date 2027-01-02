@@ -558,6 +558,7 @@ func (e *GDBEngine) runEvents(s *gdbSession) {
 	defer e.teardown(s)
 	attachStop := s.replay // the first *stopped of a replay is the attach itself
 	var trace traceReader
+	var notice string // what GDB says about a signal that stops a machine, held until the stop
 	for {
 		rec, ok := s.conn.next()
 		if !ok {
@@ -575,8 +576,9 @@ func (e *GDBEngine) runEvents(s *gdbSession) {
 			if rec.Kind == '&' {
 				trace.drop() // the error that cut a row short, if there was one
 			}
-			if c := s.counted.Load(); rec.Kind == '~' && c != nil && c.editors.Load() > 0 && !c.cancelled.Load() {
-				continue // about the interrupt of changeStops
+			if rec.Kind == '~' && s.machineDir != "" && (notice != "" || isSignalNotice(rec.Text)) {
+				notice += rec.Text
+				continue
 			}
 			s.emit(Event{Kind: EventOutput, Text: s.hideStartGuard(rec.Text)})
 			if rec.Kind == '&' && !s.recoverSilentRefusal() {
@@ -624,6 +626,13 @@ func (e *GDBEngine) runEvents(s *gdbSession) {
 					s.emit(Event{Kind: EventRunning})
 				}
 			case "stopped":
+				if notice != "" {
+					c := s.counted.Load()
+					if extractField(rec.Line, "signal-name") != "SIGINT" || c == nil || c.cancelled.Load() {
+						s.emit(Event{Kind: EventOutput, Text: notice})
+					} // else it is the interrupt of changeStops
+					notice = ""
+				}
 				if attachStop {
 					attachStop = false
 					// The start position must be read before anyone can act.

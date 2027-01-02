@@ -2,6 +2,7 @@ package debug
 
 import (
 	"context"
+	"strings"
 	"time"
 )
 
@@ -37,10 +38,11 @@ func (s *gdbSession) changeStops(change func() error) (err error) {
 			return change() // GDB refuses it, and the next stop brings it back
 		}
 	}
-	c.editors.Add(1)
-	defer c.editors.Add(-1)
 	edit := liveEdit{run: func() { err = change() }, done: make(chan struct{})}
-	for {
+	for end := time.Now().Add(commandTimeout); ; {
+		if time.Now().After(end) {
+			return change() // QEMU hangs, and GDB refuses it
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 		_, intErr := s.conn.command(ctx, "-exec-interrupt")
 		cancel()
@@ -87,4 +89,9 @@ func (c *countedStep) makeEdits(interrupted bool) {
 		}
 		wait = 0
 	}
+}
+
+// isSignalNotice reports whether text begins what GDB says about a signal.
+func isSignalNotice(text string) bool {
+	return strings.HasPrefix(text, "\nProgram") || strings.HasPrefix(text, "\nThread ")
 }

@@ -49,9 +49,8 @@ type countedStep struct {
 	done      chan struct{} // closed once nothing more is stepped
 
 	// A machine session also uses these, see changeStops.
-	live    atomic.Bool   // the machine runs freely, and edits are taken
-	editors atomic.Int32  // changeStops calls in progress
-	edits   chan liveEdit // unbuffered: one is taken only while its sender waits
+	live  atomic.Bool   // the machine runs freely, and edits are taken
+	edits chan liveEdit // unbuffered: one is taken only while its sender waits
 }
 
 var reCount = regexp.MustCompile(`^-?(\d+|0x[0-9a-f]+)$`)

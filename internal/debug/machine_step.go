@@ -27,7 +27,8 @@ type machinePos struct {
 	based bool   // pc is not the offset in the instruction pointer
 	// sp is the stack pointer less 1, in the width the stack uses, so that the top
 	// of a segment, which is offset 0, compares as above everything else.
-	sp uint64
+	sp     uint64
+	halted bool // it waits for an interrupt, behind its hlt
 }
 
 func (s *gdbSession) machinePos() (machinePos, error) {
@@ -60,7 +61,7 @@ func (s *gdbSession) machinePos() (machinePos, error) {
 		width = 0xffff
 	}
 	pc := m.codeAddr(regs[0])
-	return machinePos{pc: pc, based: pc != regs[0], sp: (regs[1] - 1) & width}, nil
+	return machinePos{pc: pc, based: pc != regs[0], sp: (regs[1] - 1) & width, halted: strings.Contains(text, "HLT=1")}, nil
 }
 
 // need64 returns an error that names what when the machine is not in 64-bit code.
@@ -141,27 +142,6 @@ func (s *gdbSession) runMachine(c *countedStep, mi string, at machinePos, insn D
 		defer cancel()
 		return s.conn.command(ctx, mi)
 	}
-	if isOut(insn.Bytes) && mi == "-exec-continue" && s.hasBreakpointAt(at.pc) {
-		// GDB would step to leave the breakpoint, and run on if that powers the
-		// machine off.
-		line, publish := s.runMachine(c, stepInsn, at, insn)
-		if !publish || extractField(line, "reason") != "end-stepping-range" {
-			return line, publish
-		}
-		var err error
-		if at, err = s.machinePos(); err != nil {
-			return s.resumeFailed(err, line)
-		}
-		if at.based { // continuing would step off a breakpoint GDB does not see here
-			hit, _, err := s.judgeStop(line, nil)
-			if err != nil {
-				return s.resumeFailed(err, line)
-			}
-			if hit != "" {
-				return hit, true
-			}
-		}
-	}
 	if mi == nextInsn && callsNext(insn.Bytes) {
 		mi = stepInsn // it does not return to there
 	}
@@ -192,8 +172,9 @@ func (s *gdbSession) runMachine(c *countedStep, mi string, at machinePos, insn D
 	if mi == "-exec-continue" && c.edits != nil {
 		c.live.Store(true) // for Next, which has been a step until here
 	}
+	judged := true // the breakpoints at at.pc: the user has seen the machine there
 	for {
-		stop, err := s.resumeMachine(mi, at)
+		stop, stepped, err := s.resumeMachine(mi, at, judged)
 		if err != nil {
 			return s.resumeFailed(err, last)
 		}
@@ -203,11 +184,20 @@ func (s *gdbSession) runMachine(c *countedStep, mi string, at machinePos, insn D
 		// Only Pause is the user's. Others are of changeStops, maybe late ones.
 		interrupted := extractField(stop, "signal-name") == "SIGINT" && !c.cancelled.Load()
 		if interrupted {
-			c.makeEdits(true)
 			from := at.pc
 			if at, err = s.machinePos(); err != nil {
 				return s.resumeFailed(err, stop)
 			}
+			if stepped {
+				judged = judged && at.pc == from
+			} else {
+				// GDB goes past a breakpoint by itself when its condition is false or
+				// it only logs. That takes far longer than the machine needs to reach
+				// it, so a machine found there is on its way past, unless it idles.
+				// In a fast loop this can be wrong, see docs/tech-debt.md.
+				judged = !at.based && !at.halted && s.hasBreakpointAt(at.pc)
+			}
+			c.makeEdits(true)
 			if mi != "-exec-continue" && at.pc != from {
 				return asStop(stop, `reason="end-stepping-range"`), true
 			}
@@ -226,8 +216,10 @@ func (s *gdbSession) runMachine(c *countedStep, mi string, at machinePos, insn D
 		if c.cancelled.Load() {
 			return asStop(stop, `reason="signal-received",signal-name="SIGINT"`), true
 		}
-		c.makeEdits(false) // after the breakpoint that it may delete was judged
-		at = pos
+		if !stepped { // else a breakpoint set here would count as judged
+			c.makeEdits(false)
+		}
+		at, judged = pos, true
 	}
 }
 
@@ -257,26 +249,40 @@ func (s *gdbSession) disableAt(addr uint64) (restore func(), err error) {
 	return restore, nil
 }
 
-// resumeMachine sends mi and returns the stop that ends it. On a breakpoint that
-// GDB does not see, it makes one step without it first, and if mi is to go on,
-// returns the stop after that.
-func (s *gdbSession) resumeMachine(mi string, at machinePos) (string, error) {
-	if !at.based {
-		return s.stepBatch(mi)
+// resumeMachine sends mi and returns the stop that ends it. If mi is to go on and
+// a breakpoint at the machine's position was judged, it only makes the step past
+// that one, and reports that. GDB would make it unseen: an interrupt would not
+// tell whether the machine has come back there since, and GDB would run on if the
+// step powers the machine off. A breakpoint that was not judged stops the machine
+// at once.
+func (s *gdbSession) resumeMachine(mi string, at machinePos, judged bool) (stop string, stepped bool, err error) {
+	goOn := mi == "-exec-continue"
+	if !goOn && !at.based {
+		stop, err = s.stepBatch(mi)
+		return stop, true, err
 	}
 	nums, err := s.breakpointsAt(at.pc)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
-	if len(nums) == 0 {
-		return s.stepBatch(mi)
+	switch {
+	case len(nums) == 0:
+	case !judged:
+		if !at.based {
+			mi = fmt.Sprintf("-exec-jump *0x%x", at.pc) // continuing would step past it
+		}
+	case at.based: // GDB does not see it
+		restore, err := s.disableAt(at.pc)
+		if err != nil {
+			return "", false, err
+		}
+		defer restore()
+		mi, goOn = stepInsn, false
+	default:
+		mi, goOn = stepInsn, false
 	}
-	restore, err := s.disableAt(at.pc)
-	if err != nil {
-		return "", err
-	}
-	defer restore()
-	return s.stepBatch(stepInsn)
+	stop, err = s.stepBatch(mi)
+	return stop, !goOn, err
 }
 
 // judgeStop returns the record to publish for stop, or "" and where the machine
@@ -295,7 +301,8 @@ func (s *gdbSession) judgeStop(stop string, past *pastPoint) (line string, pos m
 	if pos, err = s.machinePos(); err != nil {
 		return "", pos, err
 	}
-	if !seen {
+	// Where GDB sees breakpoints, it has judged one that a step leads to.
+	if !seen && (pos.based || extractField(stop, "signal-name") == "SIGTRAP") {
 		nums, err := s.breakpointsAt(pos.pc)
 		if err != nil {
 			return "", pos, err

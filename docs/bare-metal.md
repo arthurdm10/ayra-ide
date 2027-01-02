@@ -194,7 +194,7 @@ Under **Run** every one of these ends QEMU. Debug shows where it happened.
 - Rec, Record and Replay, syscall catchpoints, testcases, `--headless` and `--grade` are for Linux programs and refuse a machine project.
 - While CS has a base, a log message or trace breakpoint prints nothing. The Console says so once.
 - Timer and keyboard interrupts do not arrive while you step. They do after Continue.
-- While the machine runs, the GDB console accepts only `interrupt`. Breakpoints and watchpoints can change at any time: Ayra pauses the machine for a moment to set them. While a step waits at a `hlt`, they wait for the next stop.
+- While the machine runs, the GDB console accepts only `interrupt`. Breakpoints and watchpoints can change at any time: Ayra pauses the machine for a moment to set them. While a Step waits at a `hlt`, or a Step Out runs, a changed breakpoint waits for the next stop, and a new watchpoint is refused.
 - `x/i` and `disassemble` in the GDB console decode all code as 64-bit. Use the Disassembly tab.
 - Run has no time limit for a machine. A program that ends in `jmp` to itself keeps one processor core busy until you press Stop; `hlt` in the loop avoids that.
 - The **Binary** view decodes all code as 64-bit.

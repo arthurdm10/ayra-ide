@@ -334,7 +334,7 @@ func (s *gdbSession) quitServer() {
 	case <-time.After(serverExitWait):
 		s.killMu.Lock()
 		defer s.killMu.Unlock()
-		if !s.serverReaped {
+		if !s.reaping && !s.serverReaped {
 			killProcessGroup(s.server)
 		}
 	}

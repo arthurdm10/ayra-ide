@@ -78,17 +78,32 @@ func TestQEMUChangesWhileRunning(t *testing.T) {
 			require.NoError(t, q.eng.SetAddressBreakpoints(nil))
 
 			q.running()
-			q.do(func() error {
+			snap = q.do(func() error {
 				_, err := q.eng.AddWatchpoint(WatchpointSpec{Expr: "0x600", Width: 2})
 				return err
 			})
+			assert.Contains(t, snap.StopReason, "watchpoint")
 			w := q.eng.Watchpoints()
 			require.Len(t, w, 1)
 			require.NoError(t, q.eng.SetBreakpoints([]Breakpoint{never}))
 			require.NoError(t, q.eng.RemoveWatchpoint(w[0].ID))
 			q.running()
 			assert.Equal(t, "SIGINT", q.do(q.eng.Interrupt).Signal, "Pause still works")
-			assert.NotZero(t, first.RIP)
+
+			q.running()
+			for range 5 { // deleting them while it runs, too
+				wp, err := q.eng.AddWatchpoint(WatchpointSpec{Expr: "0x9000", Width: 2})
+				require.NoError(t, err)
+				require.NoError(t, q.eng.SetAddressBreakpoints([]uint64{first.RIP}))
+				require.NoError(t, q.eng.RemoveWatchpoint(wp.ID))
+				require.NoError(t, q.eng.SetAddressBreakpoints(nil))
+			}
+			require.NoError(t, q.eng.SetBreakpoints(nil))
+			q.do(q.eng.Interrupt)
+			assert.Empty(t, q.eng.Watchpoints())
+			rec, err := q.eng.currentSession().conn.command(t.Context(), "-break-list")
+			require.NoError(t, err)
+			assert.NotContains(t, rec.Line, "bkpt={", "left in GDB")
 		})
 	}
 	t.Run("waiting for an interrupt", func(t *testing.T) {

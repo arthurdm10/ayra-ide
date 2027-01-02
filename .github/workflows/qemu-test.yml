@@ -11,6 +11,7 @@ on:
       - internal/toolchain/**
       - docs/bare-metal.md # its programs are booted
       - scripts/qemu-test.sh
+      - Makefile
       - .github/workflows/qemu-test.yml
   pull_request:
     paths:
@@ -19,6 +20,7 @@ on:
       - internal/toolchain/**
       - docs/bare-metal.md # its programs are booted
       - scripts/qemu-test.sh
+      - Makefile
       - .github/workflows/qemu-test.yml
   schedule:
     - cron: "11 7 * * 1"

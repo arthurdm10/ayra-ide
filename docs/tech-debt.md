@@ -558,3 +558,10 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **What was done:** resuming commands typed in the GDB console go through the engine, which corrects what GDB gets wrong in 16-bit code.
 - **Ceiling:** a resume inside `source` or `python` does not, and can miss a breakpoint while CS has a base.
 - **Upgrade path:** a GDB Python stop handler, at the cost of needing GDB with Python.
+
+## A change while a machine runs can hide one pass of a silent breakpoint
+
+- **Where:** `runMachine` in `internal/debug/machine_step.go`.
+- **What was done:** GDB goes past a logpoint, a trace, or a breakpoint with a false condition or an ignore count by itself. When the interrupt for a live change finds the machine there, GDB does not tell whether it has judged this pass. The engine assumes so, unless the CPU is halted.
+- **Ceiling:** in a loop that reaches such a breakpoint thousands of times a second, each change can lose one log line, trace row or count. Breakpoints that stop the program are not affected.
+- **Upgrade path:** judge silent breakpoints in the engine, as in code with a CS base, at the cost of slower loops.
