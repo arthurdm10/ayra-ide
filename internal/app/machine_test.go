@@ -141,3 +141,24 @@ func TestScreenLines(t *testing.T) {
 	assert.Equal(t, strings.Repeat(" ", debug.ScreenCols-1)+"z", lines[debug.ScreenRows-1])
 	assert.Nil(t, ScreenLines(nil))
 }
+
+// The Stack tab of a machine names the registers of its mode, whose rows hold
+// offsets when a segment has a base.
+func TestMemoryNamesOfAMachine(t *testing.T) {
+	snap := debug.Snapshot{RSP: 0x97c00, RIP: 0x7c10, Registers: []debug.RegisterEntry{{Name: "RSP", Value: 0x7c00}, {Name: "RIP", Value: 0x10}}}
+	for _, expr := range []string{"sp+2", "$sp+2", "esp+2", "rsp+2", "ip", "$eip"} {
+		snap.Machine = &debug.MachineState{Bits: 16}
+		want := uint64(0x97c02)
+		if strings.HasSuffix(expr, "ip") {
+			want = 0x7c10
+		}
+		addr, engine, err := ResolveAddressExpr(expr, snap)
+		require.NoError(t, err, expr)
+		assert.False(t, engine, expr)
+		assert.Equal(t, want, addr, expr)
+	}
+	snap.Machine = nil
+	_, engine, err := ResolveAddressExpr("sp", snap)
+	require.NoError(t, err)
+	assert.True(t, engine, "a symbol of a Linux program")
+}

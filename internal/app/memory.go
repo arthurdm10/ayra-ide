@@ -60,6 +60,14 @@ func ResolveAddressExpr(expr string, snap debug.Snapshot) (addr uint64, needsEng
 	// Match optional $reg or reg name against snapshot registers. RIP and RSP
 	// come first: their rows hold offsets when a segment has a base.
 	regName := strings.ToUpper(strings.TrimPrefix(base, "$"))
+	if snap.Machine != nil { // the Stack tab names them by the mode
+		switch regName {
+		case "SP", "ESP":
+			regName = "RSP"
+		case "IP", "EIP":
+			regName = "RIP"
+		}
+	}
 	if regName == "RSP" && snap.RSP != 0 {
 		return uint64(int64(snap.RSP) + offset), false, nil
 	}

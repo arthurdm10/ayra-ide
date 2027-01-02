@@ -144,6 +144,7 @@ func TestQEMUTripleFault(t *testing.T) {
 		qemuDo(t, ch, eng.StepInstruction)
 		snap := qemuDo(t, ch, eng.StepInstruction)
 		assert.Equal(t, "cpu-reset", snap.StopReason)
+		assert.Equal(t, 3, snap.Line, "at the instruction that caused it")
 	})
 }
 

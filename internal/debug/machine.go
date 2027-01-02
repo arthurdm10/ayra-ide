@@ -6,6 +6,7 @@ import (
 	"context"
 	"debug/elf"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -191,17 +192,6 @@ func listenIn(dir, name string) (*os.File, error) {
 	return l.File()
 }
 
-// socketAddr returns an address of the socket name in dir that is valid until
-// done is called. The path of dir itself can be too long for one.
-func socketAddr(dir, name string) (addr *net.UnixAddr, done func(), err error) {
-	d, err := os.Open(dir)
-	if err != nil {
-		return nil, nil, err
-	}
-	path := fmt.Sprintf("/proc/self/fd/%d/%s", d.Fd(), name)
-	return &net.UnixAddr{Name: path, Net: "unix"}, func() { _ = d.Close() }, nil
-}
-
 // dialQMP connects to the control protocol that QEMU, once it runs, serves on
 // the socket in dir.
 func (s *gdbSession) dialQMP(dir string) error {
@@ -214,9 +204,16 @@ func (s *gdbSession) dialQMP(dir string) error {
 	if err != nil {
 		return err
 	}
-	s.qmp, s.qmpLines = conn, bufio.NewScanner(conn)
-	_, err = io.WriteString(conn, `{"execute":"qmp_capabilities"}`+"\n") // QEMU reads it when it starts
-	return err
+	if _, err := io.WriteString(conn, `{"execute":"qmp_capabilities"}`+"\n"); err != nil { // QEMU reads it when it starts
+		_ = conn.Close()
+		return err
+	}
+	s.useQMP(conn)
+	return nil
+}
+
+func (s *gdbSession) useQMP(conn net.Conn) {
+	s.qmp, s.qmpReader = conn, bufio.NewReader(conn)
 }
 
 // machineOff reports whether the stopped machine has powered off or reset. That
@@ -228,18 +225,27 @@ func (s *gdbSession) machineOff() bool {
 		return false
 	}
 	_ = s.qmp.SetDeadline(time.Now().Add(commandTimeout))
-	if _, err := io.WriteString(s.qmp, `{"execute":"query-status","id":1}`+"\n"); err != nil {
+	s.qmpID++ // tells the answer from a late one to an earlier question
+	if _, err := fmt.Fprintf(s.qmp, `{"execute":"query-status","id":%d}`+"\n", s.qmpID); err != nil {
 		return false
 	}
-	off := false
-	for s.qmpLines.Scan() { // events come before the answer
-		line := s.qmpLines.Bytes()
-		off = off || bytes.Contains(line, []byte(`"SHUTDOWN"`))
-		if bytes.Contains(line, []byte(`"id"`)) {
-			break
+	for off := false; ; { // events come before the answer
+		part, err := s.qmpReader.ReadString('\n')
+		s.qmpLine += part
+		if err != nil {
+			return off // the rest of the line comes with the next question
+		}
+		var msg struct {
+			Event string `json:"event"`
+			ID    int    `json:"id"`
+		}
+		_ = json.Unmarshal([]byte(s.qmpLine), &msg) // others are not for us
+		s.qmpLine = ""
+		off = off || msg.Event == "SHUTDOWN"
+		if msg.ID == s.qmpID {
+			return off
 		}
 	}
-	return off
 }
 
 // forwardServerLog emits what QEMU writes to stderr and keeps the last line.

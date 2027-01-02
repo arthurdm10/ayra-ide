@@ -219,7 +219,9 @@ type gdbSession struct {
 	shutDown     atomic.Bool // the machine has reset or powered off
 	saidLogpoint atomic.Bool // basedLogpointNote has been printed
 	qmp          net.Conn    // QEMU's control protocol, set before server
-	qmpLines     *bufio.Scanner
+	qmpReader    *bufio.Reader
+	qmpLine      string // the part read of a line that was late
+	qmpID        int    // of the last question
 }
 
 func (s *gdbSession) isDead() bool {
