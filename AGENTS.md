@@ -66,6 +66,7 @@ make ci             # ci-static (go.mod check, build, vet, lint, perf, doctor, d
 make gdb-matrix     # GDB 12–18 container suite via scripts/gdb-matrix.sh
 make rr-test        # rr replay suite in containers for four rr and GDB pairs via scripts/rr-test.sh
 make qemu-test      # machine debugging suite in containers for four QEMU and GDB pairs via scripts/qemu-test.sh
+make qemu-race      # the same tests here, with the local QEMU and the race detector
 make check-links    # fetches every lesson source and archive URL (needs network; not part of make ci)
 make vuln           # govulncheck: known vulnerabilities in code we call (needs network; not part of make ci, the Security workflow runs it)
 ./ayra-ide --doctor  # verify as, ld, objdump, gcc, gdb, nasm (and optional clang, rr and qemu-system-x86_64) availability and versions

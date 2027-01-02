@@ -9,6 +9,7 @@ on:
       - internal/debug/**
       - internal/app/**
       - internal/toolchain/**
+      - docs/bare-metal.md # its programs are booted
       - scripts/qemu-test.sh
       - .github/workflows/qemu-test.yml
   pull_request:
@@ -16,6 +17,7 @@ on:
       - internal/debug/**
       - internal/app/**
       - internal/toolchain/**
+      - docs/bare-metal.md # its programs are booted
       - scripts/qemu-test.sh
       - .github/workflows/qemu-test.yml
   schedule:
@@ -48,3 +50,19 @@ jobs:
       - name: Show the log of each QEMU, without the tests that passed
         if: failure()
         run: tail -n +1 build/qemu-test/*.log | grep -vE '^\s*(=== |--- PASS)'
+  # The containers run binaries without the race detector, which needs cgo.
+  qemu-race:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends gdb nasm clang qemu-system-x86
+      - run: make qemu-race
