@@ -1,6 +1,7 @@
 package debug
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -95,6 +96,13 @@ func isOut(insn []byte) bool {
 	return i < len(insn) && (insn[i] == 0xe6 || insn[i] == 0xe7 || insn[i] == 0xee || insn[i] == 0xef)
 }
 
+// callsNext reports whether insn is a call of the instruction after it, by which
+// code finds its own address.
+func callsNext(insn []byte) bool {
+	i := opcodeAt(insn)
+	return i+1 < len(insn) && insn[i] == 0xe8 && len(bytes.Trim(insn[i+1:], "\x00")) == 0
+}
+
 // driveMachine runs c, the resume command mi of a machine session, and publishes
 // the one stop that ends it.
 func (s *gdbSession) driveMachine(c *countedStep, mi string) {
@@ -144,6 +152,18 @@ func (s *gdbSession) runMachine(c *countedStep, mi string, at machinePos, insn D
 		if at, err = s.machinePos(); err != nil {
 			return s.resumeFailed(err, line)
 		}
+		if at.based { // continuing would step off a breakpoint GDB does not see here
+			hit, _, err := s.judgeStop(line, nil)
+			if err != nil {
+				return s.resumeFailed(err, line)
+			}
+			if hit != "" {
+				return hit, true
+			}
+		}
+	}
+	if mi == nextInsn && callsNext(insn.Bytes) {
+		mi = stepInsn // it does not return to there
 	}
 	var past *pastPoint
 	if mi == nextInsn && s.stepsOver(insn.Bytes) {

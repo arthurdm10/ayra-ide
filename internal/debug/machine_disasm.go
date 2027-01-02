@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -59,6 +60,8 @@ func loadLineTable(path string) (table lineTable) {
 		if err != nil || rows == nil {
 			continue
 		}
+		dir, _ := unit.Val(dwarf.AttrCompDir).(string)
+		names := map[string]string{}
 		var row dwarf.LineEntry
 		for err = rows.Next(&row); !errors.Is(err, io.EOF); err = rows.Next(&row) {
 			if err != nil {
@@ -66,7 +69,11 @@ func loadLineTable(path string) (table lineTable) {
 			}
 			out := lineRow{addr: row.Address}
 			if !row.EndSequence && row.File != nil {
-				out.file, out.line = filepath.Clean(row.File.Name), row.Line
+				name := row.File.Name
+				if names[name] == "" {
+					names[name] = sourceName(name, dir)
+				}
+				out.file, out.line = names[name], row.Line
 			}
 			table = append(table, out)
 		}
@@ -83,6 +90,20 @@ func loadLineTable(path string) (table lineTable) {
 		return cmp.Compare(a.addr, b.addr)
 	})
 	return table
+}
+
+// sourceName returns the file that name from a line table stands for. Clang
+// writes absolute names, which debug/dwarf puts after the compilation directory
+// dir all the same.
+func sourceName(name, dir string) string {
+	if rest, ok := strings.CutPrefix(name, dir); ok && dir != "" && filepath.IsAbs(rest) {
+		if _, err := os.Stat(name); err != nil {
+			if _, err := os.Stat(rest); err == nil {
+				return filepath.Clean(rest)
+			}
+		}
+	}
+	return filepath.Clean(name)
 }
 
 // at returns the index of the last row at or before addr, or -1.

@@ -3,6 +3,7 @@ package debug
 import (
 	"debug/elf"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -154,7 +155,9 @@ func TestLoadLineTable(t *testing.T) {
 			if !tt.backend.Available() {
 				t.Skip("not installed")
 			}
-			br, err := tt.backend.Build(t.Context(), toolchain.BuildRequest{Source: tt.src, Machine: toolchain.MachineBootSector})
+			src := filepath.Join(t.TempDir(), "boot.s")
+			require.NoError(t, os.WriteFile(src, []byte(tt.src), 0o600))
+			br, err := tt.backend.Build(t.Context(), toolchain.BuildRequest{SourcePath: src, WorkDir: filepath.Dir(src), Machine: toolchain.MachineBootSector})
 			t.Cleanup(func() { _ = br.Cleanup() })
 			require.NoError(t, err, br.BuildLog)
 			table := loadLineTable(br.BinaryPath)
@@ -162,8 +165,7 @@ func TestLoadLineTable(t *testing.T) {
 				file, got := table.lookup(addr)
 				assert.Equal(t, line, got, "%#x", addr)
 				if line > 0 {
-					assert.Equal(t, filepath.Base(br.SourcePath), filepath.Base(file))
-					assert.True(t, filepath.IsAbs(file), file)
+					assert.Equal(t, src, file)
 				}
 			}
 			assert.True(t, table.starts(0x7c01))

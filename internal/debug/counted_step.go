@@ -244,7 +244,9 @@ func (s *gdbSession) stepBatch(mi string) (string, error) {
 	select { // no timeout: a nexti can cross a call that waits for input
 	case stop := <-stopped:
 		if stop != "" && s.machineOff() {
-			_, _ = s.conn.command(ctx, `-interpreter-exec console "monitor quit"`) // watchServer sees it go
+			quitCtx, cancelQuit := context.WithTimeout(context.Background(), commandTimeout) // the wait can have outlived ctx
+			defer cancelQuit()
+			_, _ = s.conn.command(quitCtx, `-interpreter-exec console "monitor quit"`) // watchServer sees it go
 			return "", ErrNotActive
 		}
 		return stop, nil

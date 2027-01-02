@@ -194,6 +194,8 @@ Under **Run** every one of these ends QEMU. Debug shows where it happened.
 - Rec, Record and Replay, syscall catchpoints, testcases, `--headless` and `--grade` are for Linux programs and refuse a machine project.
 - While CS has a base, a log message or trace breakpoint prints nothing. The Console says so once.
 - Timer and keyboard interrupts do not arrive while you step. They do after Continue.
-- While the machine runs, the GDB console accepts only `interrupt`.
+- While the machine runs, the GDB console accepts only `interrupt`, and a breakpoint you add or remove takes effect at the next stop. Press Pause first to use it right away.
+- `x/i` and `disassemble` in the GDB console decode all code as 64-bit. Use the Disassembly tab.
+- Run has no time limit for a machine. A program that ends in `jmp` to itself keeps one processor core busy until you press Stop; `hlt` in the loop avoids that.
 - The **Binary** view decodes all code as 64-bit.
 - The machine has 128 MB of memory, one CPU and no network, and is emulated without KVM. `.ayra.json` cannot change QEMU's options.

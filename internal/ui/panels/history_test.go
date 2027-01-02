@@ -73,10 +73,16 @@ func TestHistoryCommandsAndButtonsDriveController(t *testing.T) {
 	ts.frame()
 	require.Equal(t, -1, cursor(), "Live button: cursor")
 
-	run(app.CmdFocusHistory)
-	require.Equal(t, inspectorTabHistory, s.activeInspectorTab, "CmdFocusHistory tab")
-	run(app.CmdFocusVMMap)
-	require.Equal(t, inspectorTabVMMap, s.activeInspectorTab, "CmdFocusVMMap tab")
+	for cmd, tab := range map[app.CommandID]inspectorTab{
+		app.CmdFocusHistory: inspectorTabHistory, app.CmdFocusTrace: inspectorTabTrace,
+		app.CmdFocusVMMap: inspectorTabVMMap, app.CmdFocusScreen: inspectorTabScreen,
+	} {
+		ts.focus(s.editor)
+		run(cmd)
+		ts.frame()
+		assert.Equal(t, tab, s.activeInspectorTab, cmd)
+		assert.True(t, ts.router.Source().Focused(s.panelTag(panelInspector)), "%s does not focus the inspector", cmd)
+	}
 
 	// Recording off: the reverse commands refuse and never reach the engine.
 	run(app.CmdReverseStepInto)

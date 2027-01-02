@@ -1442,6 +1442,8 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		return false
 	case app.CmdFocusVMMap:
 		s.showInspectorTab(inspectorTabVMMap)
+		s.focusPanel(gtx, panelInspector)
+		return false
 	case app.CmdFocusScreen:
 		s.showInspectorTab(inspectorTabScreen)
 		s.focusPanel(gtx, panelInspector)

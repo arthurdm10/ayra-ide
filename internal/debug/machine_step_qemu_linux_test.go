@@ -336,10 +336,43 @@ func TestQEMUPowerOffAtAStop(t *testing.T) {
 		require.NoError(t, q.eng.StepInstruction())
 		assert.Equal(t, 33, waitEvent(t, q.ch, EventExited, qemuTimeout).ExitCode)
 	})
-	q, _ := newQEMUSession(t, ".code16\nmov $0x80, %dx\nout %al, %dx # out\nnop # after\n1: jmp 1b"+bootEnd)
-	require.NoError(t, q.eng.SetBreakpoints([]Breakpoint{{File: q.file, Line: q.line("out")}, {File: q.file, Line: q.line("after")}}))
-	q.do(q.eng.Continue)
-	assert.Equal(t, q.line("after"), q.do(q.eng.Continue).Line, "the next breakpoint is not passed")
+	t.Run("after a long run", func(t *testing.T) { // longer than one command may take
+		t.Parallel()
+		q, _ := newQEMUSession(t, `.code16
+	sti
+	mov $110, %cx # 6 s of timer ticks
+1:	hlt
+	loop 1b
+	mov $0x604, %dx
+	mov $0x2000, %ax
+	out %ax, %dx
+	nop # after
+2:	jmp 2b
+`+bootEnd)
+		require.NoError(t, q.eng.SetBreakpoints([]Breakpoint{{File: q.file, Line: q.line("after")}}))
+		require.NoError(t, q.eng.Continue())
+		assert.Zero(t, waitEvent(t, q.ch, EventExited, 3*qemuTimeout).ExitCode)
+	})
+	for _, based := range []bool{false, true} {
+		t.Run(fmt.Sprintf("the next breakpoint is not passed based=%v", based), func(t *testing.T) {
+			q, _ := newQEMUSession(t, inSegment(".code16\nstart: ljmp $SEG, $go - OFF\ngo: mov $0x80, %dx\nout %al, %dx # out\nnop # after\nnop # last\n1: jmp 1b"+bootEnd, based))
+			require.NoError(t, q.eng.SetBreakpoints([]Breakpoint{{File: q.file, Line: q.line("out")}, {File: q.file, Line: q.line("after")}, {File: q.file, Line: q.line("last")}}))
+			q.do(q.eng.Continue)
+			snap := q.do(q.eng.Continue)
+			assert.Equal(t, q.line("after"), snap.Line)
+			assert.Equal(t, "breakpoint-hit", snap.StopReason)
+		})
+	}
+}
+
+// Code finds its own address by calling the next instruction.
+func TestQEMUNextOnACallOfTheNextInstruction(t *testing.T) {
+	for _, based := range []bool{false, true} {
+		q, _ := newQEMUSession(t, inSegment(".code16\nstart: mov $0x7000, %sp\nljmp $SEG, $go - OFF\ngo: call 1f # call\n1: pop %ax # pop\nhlt"+bootEnd, based))
+		q.runTo("call")
+		assert.Equal(t, q.line("pop"), q.do(q.eng.NextInstruction).Line)
+		q.noBreakpoints()
+	}
 }
 
 func TestQEMUSetNextInstruction(t *testing.T) {
